@@ -1,0 +1,53 @@
+// server/server.js
+
+import express from "express";
+import cors from "cors";
+import "dotenv/config";
+
+import passport from "./config/passport.js";
+import { CONNECT_DB, CLOSE_DB } from "./config/mongodb.js";
+import { authRoute } from "./routes/authRoute.js";
+import { productRoute } from "./routes/productRoute.js";
+import { userRoute } from "./routes/userRoute.js";
+
+const START_SERVER = () => {
+  const app = express();
+
+  app.use(cors());
+
+  // Middlewares cơ bản
+  app.use(express.json());
+
+  // Passport middleware
+  app.use(passport.initialize());
+
+  // Routes
+  app.use("/api/v1/auth", authRoute);
+  app.use("/api/v1/products", productRoute);
+  app.use("/api/v1/users", userRoute);
+
+  // Test route
+  app.get("/", (req, res) => {
+    res.send("Decor E-commerce API is running...");
+  });
+
+  const PORT = process.env.PORT || 5000;
+  app.listen(PORT, () => {
+    console.log(`Server is running at http://localhost:${PORT}`);
+  });
+};
+
+// Bắt buộc kết nối DB thành công rồi mới start server
+CONNECT_DB()
+  .then(() => {
+    START_SERVER();
+  })
+  .catch((error) => {
+    console.error("Application failed to start:", error);
+  });
+
+process.on("SIGINT", async () => {
+  console.log("\nShutting down server...");
+  await CLOSE_DB();
+  process.exit(0);
+});

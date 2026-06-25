@@ -1,0 +1,191 @@
+// server/src/models/productModel.js
+import Joi from "joi";
+import { ObjectId } from "mongodb";
+import { GET_DB } from "../config/mongodb.js";
+import { COLLECTIONS } from "../utils/constants.js";
+import { toObjectId } from "../utils/dbHelpers.js";
+
+// Custom validation cho ObjectId
+const objectIdValidator = (value, helpers) => {
+  if (!ObjectId.isValid(value)) return helpers.error("any.invalid");
+  return new ObjectId(value);
+};
+
+// Định nghĩa schema bám sát LDM
+const PRODUCT_COLLECTION_SCHEMA = Joi.object({
+  name: Joi.string().required().min(3).max(200),
+  description: Joi.string().required(),
+  price: Joi.number().required().min(0),
+  stock_quantity: Joi.number().integer().min(0).required(),
+
+  // Nhúng Object Category & Brand để tránh lookup
+  category: Joi.object({
+    _id: Joi.string().custom(objectIdValidator).required(),
+    name: Joi.string().required(),
+  }).required(),
+
+  brand: Joi.object({
+    _id: Joi.string().custom(objectIdValidator).allow(null, ""),
+    name: Joi.string().allow(null, ""),
+  }).optional(),
+
+  // Mảng nhúng (Embedded Arrays)
+  images: Joi.array()
+    .items(
+      Joi.object({
+        image_url: Joi.string().required(),
+        display_order: Joi.number().default(0),
+        is_thumbnail: Joi.boolean().default(false),
+      }),
+    )
+    .default([]),
+
+  colors: Joi.array()
+    .items(
+      Joi.object({
+        name: Joi.string().required(),
+        value: Joi.string().required(),
+      }),
+    )
+    .default([]),
+
+  sizes: Joi.array()
+    .items(
+      Joi.object({
+        name: Joi.string().required(),
+      }),
+    )
+    .default([]),
+
+  promotion_ids: Joi.array()
+    .items(Joi.string().custom(objectIdValidator))
+    .default([]),
+
+  created_at: Joi.date().timestamp("javascript").default(Date.now),
+  updated_at: Joi.date().timestamp("javascript").default(Date.now),
+  is_deleted: Joi.boolean().default(false),
+});
+
+const validateBeforeCreate = async (data) => {
+  return await PRODUCT_COLLECTION_SCHEMA.validateAsync(data, {
+    abortEarly: false,
+  });
+};
+
+// ================= NATIVE DRIVER QUERIES =================
+
+const createNew = async (data) => {
+  try {
+    const validData = await validateBeforeCreate(data);
+    // Transform ObjectIds
+    validData.category._id = toObjectId(validData.category._id);
+    if (validData.brand?._id)
+      validData.brand._id = toObjectId(validData.brand._id);
+    if (validData.promotion_ids?.length) {
+      validData.promotion_ids = validData.promotion_ids.map((id) =>
+        toObjectId(id),
+      );
+    }
+
+    const result = await GET_DB()
+      .collection(COLLECTIONS.PRODUCTS)
+      .insertOne(validData);
+    return result;
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
+const getAllProducts = async (filters = {}) => {
+  try {
+    const query = { is_deleted: false };
+
+    // Dynamic filters (Ví dụ lọc theo category._id)
+    if (filters.category_id) {
+      query["category._id"] = toObjectId(filters.category_id);
+    }
+    if (filters.search) {
+      query.name = { $regex: filters.search, $options: "i" };
+    }
+
+    return await GET_DB()
+      .collection(COLLECTIONS.PRODUCTS)
+      .find(query)
+      .sort({ created_at: -1 })
+      .toArray();
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
+const getProductById = async (id) => {
+  try {
+    return await GET_DB()
+      .collection(COLLECTIONS.PRODUCTS)
+      .findOne({
+        _id: toObjectId(id),
+        is_deleted: false,
+      });
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
+const updateProduct = async (id, updateData) => {
+  try {
+    if (updateData.category?._id) {
+      updateData.category._id = toObjectId(updateData.category._id);
+    }
+    if (updateData.brand?._id) {
+      updateData.brand._id = toObjectId(updateData.brand._id);
+    }
+    if (updateData.promotion_ids?.length) {
+      updateData.promotion_ids = updateData.promotion_ids.map((promoId) =>
+        toObjectId(promoId),
+      );
+    }
+
+    const updateDoc = {
+      $set: {
+        ...updateData,
+        updated_at: Date.now(),
+      },
+    };
+
+    const result = await GET_DB()
+      .collection(COLLECTIONS.PRODUCTS)
+      .findOneAndUpdate({ _id: toObjectId(id), is_deleted: false }, updateDoc, {
+        returnDocument: "after",
+      });
+    return result;
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
+const softDeleteProduct = async (id) => {
+  try {
+    const result = await GET_DB()
+      .collection(COLLECTIONS.PRODUCTS)
+      .updateOne(
+        { _id: toObjectId(id), is_deleted: false },
+        {
+          $set: {
+            is_deleted: true,
+            updated_at: Date.now(),
+          },
+        },
+      );
+    return result;
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
+export const productModel = {
+  createNew,
+  getAllProducts,
+  getProductById,
+  updateProduct,
+  softDeleteProduct,
+};
