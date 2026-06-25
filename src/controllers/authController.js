@@ -41,15 +41,26 @@ const login = async (req, res) => {
     if (!validPassword)
       return res.status(401).json({ message: "Mật khẩu không chính xác!" });
 
-    // JWT token expire trong 10 phút
-    const token = jwt.sign(
-      { _id: user._id, email: user.email, role: user.role },
-      process.env.JWT_SECRET,
-      { expiresIn: "10m" },
-    );
+    const tokens = generateTokens(user);
+
+    await userModel.updateRefreshToken(user._id, tokens.refreshToken);
+
+    const userClean = {
+      _id: user._id,
+      email: user.email,
+      fullname: user.fullname,
+      role: user.role,
+      avatar_url: user.avatar_url,
+    };
 
     delete user.password_hash;
-    res.status(200).json({ message: "Đăng nhập thành công", token, user });
+
+    res.status(200).json({
+      message: "Đăng nhập thành công",
+      user: userClean,
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken,
+    });
   } catch (error) {
     res.status(500).json({ message: error.message });
   }

@@ -6,6 +6,7 @@ import "dotenv/config";
 
 import passport from "./config/passport.js";
 import { CONNECT_DB, CLOSE_DB } from "./config/mongodb.js";
+
 import { authRoute } from "./routes/authRoute.js";
 import { productRoute } from "./routes/productRoute.js";
 import { userRoute } from "./routes/userRoute.js";

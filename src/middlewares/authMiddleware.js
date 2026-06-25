@@ -4,7 +4,7 @@ import jwt from "jsonwebtoken";
 
 export const verifyToken = (req, res, next) => {
   const authHeader = req.headers["authorization"];
-  const token = authHeader && authHeader.split(" ")[1]; // Format: Bearer <token>
+  const token = authHeader && authHeader.split(" ")[1];
 
   if (!token) {
     return res.status(401).json({ message: "Không tìm thấy Access Token!" });
@@ -15,7 +15,6 @@ export const verifyToken = (req, res, next) => {
     req.user = decoded;
     next();
   } catch (error) {
-    // SỬA TẠI ĐÂY: Trả về 401 để Axios Interceptor bên Frontend bắt được và tự đi Refresh Token
     if (error.name === "TokenExpiredError") {
       return res.status(401).json({ message: "Token đã hết hạn!" });
     }
