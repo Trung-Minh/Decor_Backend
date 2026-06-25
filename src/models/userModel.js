@@ -3,38 +3,61 @@ import { ObjectId } from "mongodb";
 import { GET_DB } from "../config/mongodb.js";
 import { COLLECTIONS } from "../utils/constants.js";
 
+export const ADDRESS_SCHEMA = Joi.object({
+  receiver_name: Joi.string().required().trim().min(4).max(50),
+  receiver_phone: Joi.string()
+    .pattern(/^(0[3|5|7|8|9])[0-9]{8}$/)
+    .required()
+    .messages({
+      "string.pattern.base": "Số điện thoại người nhận không hợp lệ!",
+    }),
+  street_detail: Joi.string().required().trim().min(4).max(100).messages({
+    "string.min": "Địa chỉ chi tiết phải có ít nhất 4 ký tự!",
+    "string.max": "Địa chỉ chi tiết không được vượt quá 100 ký tự!",
+  }),
+  ward: Joi.object({
+    code: Joi.string().required(),
+    name: Joi.string().required(),
+  }),
+  province: Joi.object({
+    code: Joi.string().required(),
+    name: Joi.string().required(),
+  }),
+});
+
 // Schema bám sát 100% LDM
 const USER_SCHEMA = Joi.object({
-  email: Joi.string().email().required(),
-  password_hash: Joi.string().allow(null, ""),
-  fullname: Joi.string().required(),
-  avatar_url: Joi.string().allow(null, "").default(null),
-  phone: Joi.string().allow(null, "").default(null),
-  role: Joi.string().valid("guest", "customer", "admin").default("customer"),
+  email: Joi.string()
+    .email()
+    .required()
+    .regex(/^[a-zA-Z0-9._%+-]+@gmail\.com$/)
+    .messages({
+      "string.pattern.base": "Email không hợp lệ!",
+    }),
+  password_hash: Joi.string()
+    .min(8)
+    .regex(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/)
+    .messages({
+      "string.pattern.base":
+        "Mật khẩu phải chứa ít nhất 8 ký tự, bao gồm chữ hoa, chữ thường và số!",
+    })
+    .allow(null, ""),
+  fullname: Joi.string().required().trim().min(4).max(50),
+  avatar_url: Joi.string().uri().allow(null, "").default(null),
+  phone: Joi.string()
+    .pattern(/^(0[3|5|7|8|9])[0-9]{8}$/)
+    .allow(null, "")
+    .default(null)
+    .messages({
+      "string.pattern.base":
+        "Số điện thoại không đúng định dạng 10 số tại Việt Nam!",
+    }),
+  role: Joi.string().valid("customer", "admin").default("customer"),
 
   status: Joi.string().valid("active", "inactive", "banned").default("active"),
   refresh_token: Joi.string().allow(null, "").default(null),
 
-  // Mảng địa chỉ nhúng (Embedded array)
-  addresses: Joi.array()
-    .items(
-      Joi.object({
-        _id: Joi.string().default(() => new ObjectId().toString()),
-        street_detail: Joi.string().required(),
-        ward: Joi.object({
-          code: Joi.string().required(),
-          name: Joi.string().required(),
-        }),
-        province: Joi.object({
-          code: Joi.string().required(),
-          name: Joi.string().required(),
-        }),
-        is_default: Joi.boolean().default(false),
-        created_at: Joi.date().timestamp("javascript").default(Date.now),
-        updated_at: Joi.date().timestamp("javascript").default(Date.now),
-      }),
-    )
-    .default([]),
+  addresses: Joi.array().items(ADDRESS_SCHEMA).default([]),
 
   created_at: Joi.date().timestamp("javascript").default(Date.now),
   updated_at: Joi.date().timestamp("javascript").default(Date.now),
@@ -118,23 +141,23 @@ const updateRefreshToken = async (userId, refreshToken) => {
 const addAddress = async (userId, addressData) => {
   try {
     const db = GET_DB().collection(COLLECTIONS.USERS);
-
-    // Kiểm tra xem user đã có địa chỉ nào chưa, nếu chưa thì auto set là default
     const user = await db.findOne({ _id: new ObjectId(userId) });
     const isFirstAddress = !user.addresses || user.addresses.length === 0;
 
     const newAddress = {
-      _id: new ObjectId().toString(), // Tạo ID chuỗi ngẫu nhiên cho address
+      _id: new ObjectId().toString(),
+      receiver_name: addressData.receiver_name,
+      receiver_phone: addressData.receiver_phone,
       street_detail: addressData.street_detail,
       ward: {
-        code: addressData.ward_code || "W_MOCK",
-        name: addressData.ward_name,
+        code: addressData.ward.code,
+        name: addressData.ward.name,
       },
       province: {
-        code: addressData.province_code || "P_MOCK",
-        name: addressData.province_name,
+        code: addressData.province.code,
+        name: addressData.province.name,
       },
-      is_default: isFirstAddress ? true : false,
+      is_default: isFirstAddress,
       created_at: Date.now(),
       updated_at: Date.now(),
     };
@@ -144,6 +167,58 @@ const addAddress = async (userId, addressData) => {
       { $push: { addresses: newAddress } },
       { returnDocument: "after" },
     );
+    return result;
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
+const updateAddress = async (userId, addressId, addressData) => {
+  try {
+    const result = await GET_DB()
+      .collection(COLLECTIONS.USERS)
+      .findOneAndUpdate(
+        { _id: new ObjectId(userId), "addresses._id": addressId },
+        {
+          $set: {
+            "addresses.$.receiver_name": addressData.receiver_name,
+            "addresses.$.receiver_phone": addressData.receiver_phone,
+            "addresses.$.street_detail": addressData.street_detail,
+            "addresses.$.ward": addressData.ward,
+            "addresses.$.province": addressData.province,
+            "addresses.$.updated_at": Date.now(),
+          },
+        },
+        { returnDocument: "after" },
+      );
+    return result;
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
+const deleteAddress = async (userId, addressId) => {
+  try {
+    const db = GET_DB().collection(COLLECTIONS.USERS);
+
+    let result = await db.findOneAndUpdate(
+      { _id: new ObjectId(userId) },
+      { $pull: { addresses: { _id: addressId } } },
+      { returnDocument: "after" },
+    );
+
+    if (result && result.addresses && result.addresses.length > 0) {
+      const hasDefault = result.addresses.some((addr) => addr.is_default);
+      if (!hasDefault) {
+        const firstAddressId = result.addresses[0]._id;
+        result = await db.findOneAndUpdate(
+          { _id: new ObjectId(userId), "addresses._id": firstAddressId },
+          { $set: { "addresses.$.is_default": true } },
+          { returnDocument: "after" },
+        );
+      }
+    }
+
     return result;
   } catch (error) {
     throw new Error(error);
@@ -183,4 +258,6 @@ export const userModel = {
   addAddress,
   setDefaultAddress,
   updateRefreshToken,
+  updateAddress,
+  deleteAddress,
 };
