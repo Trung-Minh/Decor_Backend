@@ -90,6 +90,20 @@ const setDefaultAddress = async (req, res) => {
   }
 };
 
+const syncCart = async (req, res) => {
+  try {
+    const payload = req.body;
+    const updatedUser = await userModel.syncCart(req.user._id, payload);
+
+    res.status(200).json({
+      message: "Cập nhật giỏ hàng thành công",
+      cart_items: updatedUser?.cart_items || [],
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
 export const userController = {
   getProfile,
   updateProfile,
@@ -97,4 +111,5 @@ export const userController = {
   updateAddress,
   setDefaultAddress,
   deleteAddress,
+  syncCart,
 };

@@ -54,6 +54,8 @@ const USER_SCHEMA = Joi.object({
     }),
   role: Joi.string().valid("customer", "admin").default("customer"),
 
+  cart_items: Joi.array().default([]),
+
   status: Joi.string().valid("active", "inactive", "banned").default("active"),
   refresh_token: Joi.string().allow(null, "").default(null),
 
@@ -250,6 +252,92 @@ const setDefaultAddress = async (userId, addressId) => {
   }
 };
 
+const syncCart = async (userId, payload) => {
+  try {
+    const db = GET_DB().collection(COLLECTIONS.USERS);
+    const { action, item, cartItems } = payload;
+
+    // 1. KHI ĐĂNG NHẬP: Gộp giỏ hàng (Ghi đè toàn bộ mảng)
+    if (action === "SYNC_ALL") {
+      return await db.findOneAndUpdate(
+        { _id: new ObjectId(userId) },
+        { $set: { cart_items: cartItems, updated_at: Date.now() } },
+        { returnDocument: "after" },
+      );
+    }
+
+    // 2. KHI THÊM SẢN PHẨM: Cộng dồn nếu đã có, hoặc Push mới nếu chưa có
+    if (action === "ADD") {
+      let result = await db.findOneAndUpdate(
+        {
+          _id: new ObjectId(userId),
+          cart_items: {
+            $elemMatch: { id: item.id, color: item.color, size: item.size },
+          },
+        },
+        {
+          $inc: { "cart_items.$.quantity": item.quantity },
+          $set: { updated_at: Date.now() },
+        },
+        { returnDocument: "after" },
+      );
+
+      // Nếu không tìm thấy sản phẩm trùng -> Push mới vào mảng
+      if (!result) {
+        result = await db.findOneAndUpdate(
+          { _id: new ObjectId(userId) },
+          { $push: { cart_items: item }, $set: { updated_at: Date.now() } },
+          { returnDocument: "after" },
+        );
+      }
+      return result;
+    }
+
+    // 3. KHI TĂNG/GIẢM Ở GIỎ HÀNG: Set cứng số lượng mới
+    if (action === "UPDATE_QUANTITY") {
+      return await db.findOneAndUpdate(
+        {
+          _id: new ObjectId(userId),
+          cart_items: {
+            $elemMatch: { id: item.id, color: item.color, size: item.size },
+          },
+        },
+        {
+          $set: {
+            "cart_items.$.quantity": item.quantity,
+            updated_at: Date.now(),
+          },
+        },
+        { returnDocument: "after" },
+      );
+    }
+
+    // 4. KHI XÓA: Rút chính xác sản phẩm đó ra khỏi mảng
+    if (action === "REMOVE") {
+      return await db.findOneAndUpdate(
+        { _id: new ObjectId(userId) },
+        {
+          $pull: {
+            cart_items: { id: item.id, color: item.color, size: item.size },
+          },
+          $set: { updated_at: Date.now() },
+        },
+        { returnDocument: "after" },
+      );
+    }
+
+    // 5. KHI THANH TOÁN XONG: Làm sạch giỏ
+    if (action === "CLEAR") {
+      return await db.findOneAndUpdate(
+        { _id: new ObjectId(userId) },
+        { $set: { cart_items: [], updated_at: Date.now() } },
+        { returnDocument: "after" },
+      );
+    }
+  } catch (error) {
+    throw new Error(error);
+  }
+};
 export const userModel = {
   createNew,
   findByEmail,
@@ -260,4 +348,5 @@ export const userModel = {
   updateRefreshToken,
   updateAddress,
   deleteAddress,
+  syncCart,
 };

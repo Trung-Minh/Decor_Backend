@@ -14,8 +14,6 @@ export const COLLECTIONS = {
   VOUCHERS: "vouchers",
   PROMOTIONS: "promotions",
   REVIEWS: "reviews",
-  WARDS: "wards",
-  PROVINCES: "provinces",
   CHAT_SESSIONS: "chat_sessions",
   CHAT_MESSAGES: "chat_messages",
 };

@@ -51,6 +51,7 @@ const login = async (req, res) => {
       fullname: user.fullname,
       role: user.role,
       avatar_url: user.avatar_url,
+      cart_items: user.cart_items || [],
     };
 
     delete user.password_hash;

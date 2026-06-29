@@ -34,4 +34,6 @@ router.put(
   userController.setDefaultAddress,
 );
 
+router.put("/cart", userController.syncCart);
+
 export const userRoute = router;
