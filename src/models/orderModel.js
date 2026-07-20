@@ -9,6 +9,7 @@ const ORDER_SCHEMA = Joi.object({
     .items(
       Joi.object({
         product_id: Joi.string().required(),
+        image: Joi.string().allow(null, ""),
         name: Joi.string().required(),
         price: Joi.number().required(),
         quantity: Joi.number().required(),
@@ -94,4 +95,41 @@ const updatePaymentStatus = async (
   }
 };
 
-export const orderModel = { createNew, updatePaymentStatus };
+const getOrdersByUserId = async (userId) => {
+  try {
+    return await GET_DB()
+      .collection(COLLECTIONS.ORDERS)
+      .find({ user_id: new ObjectId(userId) })
+      .sort({ created_at: -1 })
+      .toArray();
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
+const cancelOrder = async (orderId, userId) => {
+  try {
+    return await GET_DB()
+      .collection(COLLECTIONS.ORDERS)
+      .findOneAndUpdate(
+        {
+          _id: new ObjectId(orderId),
+          user_id: new ObjectId(userId),
+          status: "pending",
+        },
+        {
+          $set: { status: "cancelled" },
+        },
+        { returnDocument: "after" },
+      );
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
+export const orderModel = {
+  createNew,
+  updatePaymentStatus,
+  getOrdersByUserId,
+  cancelOrder,
+};
