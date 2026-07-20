@@ -28,6 +28,7 @@ const ORDER_SCHEMA = Joi.object({
     receiver_phone: Joi.string().required(),
     street_detail: Joi.string().required(),
     ward: Joi.object({ code: Joi.string(), name: Joi.string() }),
+    district: Joi.object({ code: Joi.string(), name: Joi.string() }),
     province: Joi.object({ code: Joi.string(), name: Joi.string() }),
   }).required(),
 
