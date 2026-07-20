@@ -17,6 +17,7 @@ const PRODUCT_COLLECTION_SCHEMA = Joi.object({
   description: Joi.string().required(),
   price: Joi.number().required().min(0),
   stock_quantity: Joi.number().integer().min(0).required(),
+  weight: Joi.number().min(0).required(),
 
   // Nhúng Object Category & Brand để tránh lookup
   category: Joi.object({

@@ -19,13 +19,16 @@ export const ADDRESS_SCHEMA = Joi.object({
     code: Joi.string().required(),
     name: Joi.string().required(),
   }),
+  district: Joi.object({
+    code: Joi.string().required(),
+    name: Joi.string().required(),
+  }),
   province: Joi.object({
     code: Joi.string().required(),
     name: Joi.string().required(),
   }),
 });
 
-// Schema bám sát 100% LDM
 const USER_SCHEMA = Joi.object({
   email: Joi.string()
     .email()
@@ -53,14 +56,10 @@ const USER_SCHEMA = Joi.object({
         "Số điện thoại không đúng định dạng 10 số tại Việt Nam!",
     }),
   role: Joi.string().valid("customer", "admin").default("customer"),
-
   cart_items: Joi.array().default([]),
-
   status: Joi.string().valid("active", "inactive", "banned").default("active"),
   refresh_token: Joi.string().allow(null, "").default(null),
-
   addresses: Joi.array().items(ADDRESS_SCHEMA).default([]),
-
   created_at: Joi.date().timestamp("javascript").default(Date.now),
   updated_at: Joi.date().timestamp("javascript").default(Date.now),
   is_deleted: Joi.boolean().default(false),
@@ -70,15 +69,10 @@ const validateData = async (data) => {
   return await USER_SCHEMA.validateAsync(data, { abortEarly: false });
 };
 
-// ================= NATIVE DRIVER QUERIES =================
-
 const createNew = async (data) => {
   try {
     const validData = await validateData(data);
-    const result = await GET_DB()
-      .collection(COLLECTIONS.USERS)
-      .insertOne(validData);
-    return result;
+    return await GET_DB().collection(COLLECTIONS.USERS).insertOne(validData);
   } catch (error) {
     throw new Error(error);
   }
@@ -114,14 +108,13 @@ const updateProfile = async (userId, data) => {
         updated_at: Date.now(),
       },
     };
-    const result = await GET_DB()
+    return await GET_DB()
       .collection(COLLECTIONS.USERS)
       .findOneAndUpdate(
         { _id: new ObjectId(userId), is_deleted: false },
         updateDoc,
         { returnDocument: "after" },
       );
-    return result;
   } catch (error) {
     throw new Error(error);
   }
@@ -151,9 +144,10 @@ const addAddress = async (userId, addressData) => {
       receiver_name: addressData.receiver_name,
       receiver_phone: addressData.receiver_phone,
       street_detail: addressData.street_detail,
-      ward: {
-        code: addressData.ward.code,
-        name: addressData.ward.name,
+      ward: { code: addressData.ward.code, name: addressData.ward.name },
+      district: {
+        code: addressData.district.code,
+        name: addressData.district.name,
       },
       province: {
         code: addressData.province.code,
@@ -164,12 +158,11 @@ const addAddress = async (userId, addressData) => {
       updated_at: Date.now(),
     };
 
-    const result = await db.findOneAndUpdate(
+    return await db.findOneAndUpdate(
       { _id: new ObjectId(userId) },
       { $push: { addresses: newAddress } },
       { returnDocument: "after" },
     );
-    return result;
   } catch (error) {
     throw new Error(error);
   }
@@ -177,7 +170,7 @@ const addAddress = async (userId, addressData) => {
 
 const updateAddress = async (userId, addressId, addressData) => {
   try {
-    const result = await GET_DB()
+    return await GET_DB()
       .collection(COLLECTIONS.USERS)
       .findOneAndUpdate(
         { _id: new ObjectId(userId), "addresses._id": addressId },
@@ -187,13 +180,13 @@ const updateAddress = async (userId, addressId, addressData) => {
             "addresses.$.receiver_phone": addressData.receiver_phone,
             "addresses.$.street_detail": addressData.street_detail,
             "addresses.$.ward": addressData.ward,
+            "addresses.$.district": addressData.district,
             "addresses.$.province": addressData.province,
             "addresses.$.updated_at": Date.now(),
           },
         },
         { returnDocument: "after" },
       );
-    return result;
   } catch (error) {
     throw new Error(error);
   }
@@ -202,7 +195,6 @@ const updateAddress = async (userId, addressId, addressData) => {
 const deleteAddress = async (userId, addressId) => {
   try {
     const db = GET_DB().collection(COLLECTIONS.USERS);
-
     let result = await db.findOneAndUpdate(
       { _id: new ObjectId(userId) },
       { $pull: { addresses: { _id: addressId } } },
@@ -220,7 +212,6 @@ const deleteAddress = async (userId, addressId) => {
         );
       }
     }
-
     return result;
   } catch (error) {
     throw new Error(error);
@@ -230,23 +221,16 @@ const deleteAddress = async (userId, addressId) => {
 const setDefaultAddress = async (userId, addressId) => {
   try {
     const db = GET_DB().collection(COLLECTIONS.USERS);
-
     await db.updateOne(
       { _id: new ObjectId(userId) },
       { $set: { "addresses.$[].is_default": false } },
     );
 
-    const result = await db.findOneAndUpdate(
+    return await db.findOneAndUpdate(
       { _id: new ObjectId(userId), "addresses._id": addressId },
-      {
-        $set: {
-          "addresses.$.is_default": true,
-          updated_at: Date.now(),
-        },
-      },
+      { $set: { "addresses.$.is_default": true, updated_at: Date.now() } },
       { returnDocument: "after" },
     );
-    return result;
   } catch (error) {
     throw new Error(error);
   }
@@ -257,7 +241,6 @@ const syncCart = async (userId, payload) => {
     const db = GET_DB().collection(COLLECTIONS.USERS);
     const { action, item, cartItems } = payload;
 
-    // 1. KHI ĐĂNG NHẬP: Gộp giỏ hàng (Ghi đè toàn bộ mảng)
     if (action === "SYNC_ALL") {
       return await db.findOneAndUpdate(
         { _id: new ObjectId(userId) },
@@ -266,7 +249,6 @@ const syncCart = async (userId, payload) => {
       );
     }
 
-    // 2. KHI THÊM SẢN PHẨM: Cộng dồn nếu đã có, hoặc Push mới nếu chưa có
     if (action === "ADD") {
       let result = await db.findOneAndUpdate(
         {
@@ -282,7 +264,6 @@ const syncCart = async (userId, payload) => {
         { returnDocument: "after" },
       );
 
-      // Nếu không tìm thấy sản phẩm trùng -> Push mới vào mảng
       if (!result) {
         result = await db.findOneAndUpdate(
           { _id: new ObjectId(userId) },
@@ -293,7 +274,6 @@ const syncCart = async (userId, payload) => {
       return result;
     }
 
-    // 3. KHI TĂNG/GIẢM Ở GIỎ HÀNG: Set cứng số lượng mới
     if (action === "UPDATE_QUANTITY") {
       return await db.findOneAndUpdate(
         {
@@ -312,7 +292,6 @@ const syncCart = async (userId, payload) => {
       );
     }
 
-    // 4. KHI XÓA: Rút chính xác sản phẩm đó ra khỏi mảng
     if (action === "REMOVE") {
       return await db.findOneAndUpdate(
         { _id: new ObjectId(userId) },
@@ -326,7 +305,6 @@ const syncCart = async (userId, payload) => {
       );
     }
 
-    // 5. KHI THANH TOÁN XONG: Làm sạch giỏ
     if (action === "CLEAR") {
       return await db.findOneAndUpdate(
         { _id: new ObjectId(userId) },
@@ -338,6 +316,7 @@ const syncCart = async (userId, payload) => {
     throw new Error(error);
   }
 };
+
 export const userModel = {
   createNew,
   findByEmail,

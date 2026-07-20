@@ -81,7 +81,7 @@ const generateTokens = (user) => {
     { expiresIn: "15m" },
   );
   const refreshToken = jwt.sign({ _id: user._id }, process.env.JWT_SECRET, {
-    expiresIn: "3d",
+    expiresIn: "1d",
   });
   return { accessToken, refreshToken };
 };

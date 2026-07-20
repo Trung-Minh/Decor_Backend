@@ -1,4 +1,4 @@
-// server/server.js
+// src/server.js
 
 import express from "express";
 import cors from "cors";
@@ -8,8 +8,9 @@ import passport from "./config/passport.js";
 import { CONNECT_DB, CLOSE_DB } from "./config/mongodb.js";
 
 import { authRoute } from "./routes/authRoute.js";
-import { productRoute } from "./routes/productRoute.js";
 import { userRoute } from "./routes/userRoute.js";
+import { orderRoute } from "./routes/orderRoute.js";
+import { productRoute } from "./routes/productRoute.js";
 import { categoryRoute } from "./routes/categoryRoute.js";
 
 const START_SERVER = () => {
@@ -28,6 +29,7 @@ const START_SERVER = () => {
   app.use("/api/v1/products", productRoute);
   app.use("/api/v1/users", userRoute);
   app.use("/api/v1/categories", categoryRoute);
+  app.use("/api/v1/orders", orderRoute);
 
   // Test route
   app.get("/", (req, res) => {
