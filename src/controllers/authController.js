@@ -30,7 +30,9 @@ const login = async (req, res) => {
 
     const user = await userModel.findByEmail(email);
     if (!user)
-      return res.status(404).json({ message: "Tài khoản không tồn tại!" });
+      return res
+        .status(404)
+        .json({ message: "Tài khoản hoặc mật khẩu không chính xác!" });
     if (!user.password_hash)
       return res.status(400).json({
         message:
@@ -39,7 +41,9 @@ const login = async (req, res) => {
 
     const validPassword = await bcrypt.compare(password, user.password_hash);
     if (!validPassword)
-      return res.status(401).json({ message: "Mật khẩu không chính xác!" });
+      return res
+        .status(401)
+        .json({ message: "Tài khoản hoặc mật khẩu không chính xác!" });
 
     const tokens = generateTokens(user);
 

@@ -1,0 +1,132 @@
+import Joi from "joi";
+
+import { ObjectId } from "mongodb";
+
+import { GET_DB } from "../config/mongodb.js";
+import { COLLECTIONS } from "../utils/constants.js";
+
+const REVIEW_SCHEMA = Joi.object({
+  user_id: Joi.string().required(),
+  product_id: Joi.string().required(),
+  order_id: Joi.string().allow(null, "").default(null),
+  rating: Joi.number().min(1).max(5).required(),
+  comment: Joi.string().trim().min(3).required(),
+  images: Joi.array().items(Joi.string()).default([]),
+
+  // Shop có thể phản hồi lại đánh giá
+  shop_reply: Joi.object({
+    comment: Joi.string().required(),
+    replied_at: Joi.date().timestamp("javascript").default(Date.now),
+  }).default(null),
+
+  created_at: Joi.date().timestamp("javascript").default(Date.now),
+  updated_at: Joi.date().timestamp("javascript").default(Date.now),
+});
+
+const createNew = async (data) => {
+  try {
+    const validData = await REVIEW_SCHEMA.validateAsync(data, {
+      abortEarly: false,
+    });
+
+    validData.user_id = new ObjectId(validData.user_id);
+    validData.product_id = new ObjectId(validData.product_id);
+    if (validData.order_id) {
+      validData.order_id = new ObjectId(validData.order_id);
+    }
+
+    return await GET_DB().collection(COLLECTIONS.REVIEWS).insertOne(validData);
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
+const getReviewsByProductId = async (productId) => {
+  try {
+    return await GET_DB()
+      .collection(COLLECTIONS.REVIEWS)
+      .aggregate([
+        { $match: { product_id: new ObjectId(productId) } },
+        { $sort: { created_at: -1 } },
+        // Lookup lấy thông tin user
+        {
+          $lookup: {
+            from: COLLECTIONS.USERS,
+            localField: "user_id",
+            foreignField: "_id",
+            as: "user_info",
+          },
+        },
+        { $unwind: "$user_info" },
+        {
+          $project: {
+            _id: 1,
+            user_id: 1,
+            product_id: 1,
+            order_id: 1,
+            rating: 1,
+            comment: 1,
+            images: 1,
+            shop_reply: 1,
+            created_at: 1,
+            updated_at: 1,
+            // Chỉ lấy đúng id, tên và avatar của user
+            "user_info._id": 1,
+            "user_info.fullname": 1,
+            "user_info.full_name": 1,
+            "user_info.username": 1,
+            "user_info.name": 1,
+            "user_info.avatar_url": 1,
+          },
+        },
+      ])
+      .toArray();
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
+// Lấy thống kê số sao trung bình của 1 sản phẩm
+const getProductRatingStats = async (productId) => {
+  try {
+    const stats = await GET_DB()
+      .collection(COLLECTIONS.REVIEWS)
+      .aggregate([
+        { $match: { product_id: new ObjectId(productId) } },
+        {
+          $group: {
+            _id: "$product_id",
+            average_rating: { $avg: "$rating" },
+            total_reviews: { $sum: 1 },
+          },
+        },
+      ])
+      .toArray();
+
+    return stats[0] || { average_rating: 0, total_reviews: 0 };
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
+const checkUserReviewedProduct = async (userId, productId) => {
+  try {
+    const review = await GET_DB()
+      .collection(COLLECTIONS.REVIEWS)
+      .findOne({
+        user_id: new ObjectId(userId),
+        product_id: new ObjectId(productId),
+      });
+
+    return !!review; // Trả về true nếu đã đánh giá
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
+export const reviewModel = {
+  createNew,
+  getReviewsByProductId,
+  getProductRatingStats,
+  checkUserReviewedProduct,
+};
