@@ -99,20 +99,61 @@ const createNew = async (data) => {
 
 const getAllProducts = async (filters = {}) => {
   try {
-    const query = { is_deleted: false };
+    const matchStage = { is_deleted: false };
 
-    // Dynamic filters (Ví dụ lọc theo category._id)
+    // Dynamic filters
     if (filters.category_id) {
-      query["category._id"] = toObjectId(filters.category_id);
+      matchStage["category._id"] = toObjectId(filters.category_id);
     }
     if (filters.search) {
-      query.name = { $regex: filters.search, $options: "i" };
+      matchStage.name = { $regex: filters.search, $options: "i" };
+    }
+    if (filters.exclude) {
+      matchStage._id = { $ne: toObjectId(filters.exclude) };
+    }
+
+    const pipeline = [
+      { $match: matchStage },
+      // $lookup để join với collection reviews để tính toán rating và reviewCount
+      {
+        $lookup: {
+          from: COLLECTIONS.REVIEWS,
+          localField: "_id",
+          foreignField: "product_id",
+          as: "product_reviews",
+        },
+      },
+      // Tính toán các trường rating và reviewCount dựa trên mảng product_reviews
+      {
+        $addFields: {
+          reviewCount: { $size: "$product_reviews" },
+          rating: {
+            $cond: {
+              // Nếu có đánh giá thì tính trung bình, không thì trả về 5 mặc định
+              if: { $gt: [{ $size: "$product_reviews" }, 0] },
+              then: { $avg: "$product_reviews.rating" },
+              else: 5,
+            },
+          },
+        },
+      },
+      // Dọn dẹp các trường không cần thiết trước khi trả về kết quả
+      {
+        $project: {
+          product_reviews: 0,
+        },
+      },
+      { $sort: { created_at: -1 } },
+    ];
+
+    // Limit giới hạn số lượng trả về
+    if (filters.limit) {
+      pipeline.push({ $limit: Number(filters.limit) });
     }
 
     return await GET_DB()
       .collection(COLLECTIONS.PRODUCTS)
-      .find(query)
-      .sort({ created_at: -1 })
+      .aggregate(pipeline)
       .toArray();
   } catch (error) {
     throw new Error(error);

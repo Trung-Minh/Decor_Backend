@@ -4,13 +4,16 @@ import express from "express";
 import cors from "cors";
 import "dotenv/config";
 
-import passport from "./config/passport.js";
 import { CONNECT_DB, CLOSE_DB } from "./config/mongodb.js";
+
+import passport from "./config/passport.js";
 
 import { authRoute } from "./routes/authRoute.js";
 import { userRoute } from "./routes/userRoute.js";
 import { orderRoute } from "./routes/orderRoute.js";
+import { reviewRoute } from "./routes/reviewRoute.js";
 import { productRoute } from "./routes/productRoute.js";
+import { voucherRoute } from "./routes/voucherRoute.js";
 import { categoryRoute } from "./routes/categoryRoute.js";
 
 const START_SERVER = () => {
@@ -30,6 +33,8 @@ const START_SERVER = () => {
   app.use("/api/v1/users", userRoute);
   app.use("/api/v1/categories", categoryRoute);
   app.use("/api/v1/orders", orderRoute);
+  app.use("/api/v1/vouchers", voucherRoute);
+  app.use("/api/v1/reviews", reviewRoute);
 
   // Test route
   app.get("/", (req, res) => {

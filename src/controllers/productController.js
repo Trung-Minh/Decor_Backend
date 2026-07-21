@@ -18,6 +18,8 @@ const getProducts = async (req, res) => {
     const filters = {
       category_id: req.query.category_id,
       search: req.query.search,
+      limit: req.query.limit,
+      exclude: req.query.exclude,
     };
     const products = await productModel.getAllProducts(filters);
     res.status(200).json(products);

@@ -1,29 +1,164 @@
 import { userModel } from "../models/userModel.js";
 import { orderModel } from "../models/orderModel.js";
 import { productModel } from "../models/productModel.js";
+import { voucherModel } from "../models/voucherModel.js";
 import { paymentService } from "../services/paymentService.js";
+
+const createOrderOnGHN = async (orderData) => {
+  // 1. Tính toán tổng cân nặng từ DB để gửi GHN
+  let total_weight = 0;
+  for (const item of orderData.items) {
+    const product = await productModel.getProductById(
+      item.product_id || item.id,
+    );
+    if (product) {
+      total_weight += (product.weight || 500) * item.quantity;
+    } else {
+      total_weight += 500 * item.quantity;
+    }
+  }
+
+  // 2. Cấu trúc Payload theo chuẩn GHN
+  const ghnPayload = {
+    payment_type_id: 1,
+    note: "Đơn hàng từ hệ thống",
+    required_note: "KHONGCHOXEMHANG",
+    to_name: orderData.delivery_address.receiver_name,
+    to_phone: orderData.delivery_address.receiver_phone,
+    to_address: orderData.delivery_address.street_detail,
+    to_ward_name: orderData.delivery_address.ward.name,
+    to_district_name: orderData.delivery_address.district.name,
+    to_province_name: orderData.delivery_address.province.name,
+    weight: Math.round(total_weight),
+    length: 10,
+    width: 10,
+    height: 10,
+    service_type_id: 2,
+    items: orderData.items.map((item) => ({
+      name: item.name,
+      quantity: item.quantity,
+      price: Math.round(item.price), // Tránh lỗi số thập phân
+    })),
+  };
+
+  const response = await fetch(
+    "https://dev-online-gateway.ghn.vn/shiip/public-api/v2/shipping-order/create",
+    {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Token: process.env.GHN_API_TOKEN,
+        ShopId: process.env.GHN_SHOP_ID,
+      },
+      body: JSON.stringify(ghnPayload),
+    },
+  );
+
+  const data = await response.json();
+
+  if (data.code !== 200) {
+    throw new Error(
+      data.message_display || data.message || "Lỗi tạo đơn trên hệ thống GHN",
+    );
+  }
+
+  return data.data;
+};
 
 const createOrder = async (req, res) => {
   try {
-    const { items, delivery_address, payment_method, shipping_fee } = req.body;
+    const {
+      items,
+      delivery_address,
+      payment_method,
+      shipping_fee,
+      applied_voucher,
+      applied_freeship_voucher,
+    } = req.body;
 
+    // Tính tổng tiền hàng (subtotal)
     const subtotal = items.reduce(
       (sum, item) => sum + item.price * item.quantity,
       0,
     );
-    const total_amount = subtotal + shipping_fee;
+
+    // LOGIC VOUCHER
+    let discount_amount = 0;
+    let freeship_discount_amount = 0;
+
+    // 1. Kiểm tra Voucher Đơn hàng
+    if (applied_voucher) {
+      const vOrder = await voucherModel.getVoucherByCode(applied_voucher);
+      if (
+        vOrder &&
+        vOrder.usage_limit > 0 &&
+        subtotal >= vOrder.min_order_amount
+      ) {
+        discount_amount =
+          vOrder.discount_type === "percent"
+            ? (subtotal * vOrder.discount_value) / 100
+            : vOrder.discount_value;
+        if (discount_amount > subtotal) discount_amount = subtotal;
+      }
+    }
+
+    // 2. Kiểm tra Voucher Freeship
+    if (applied_freeship_voucher) {
+      const vShip = await voucherModel.getVoucherByCode(
+        applied_freeship_voucher,
+      );
+      if (
+        vShip &&
+        vShip.usage_limit > 0 &&
+        subtotal >= vShip.min_order_amount
+      ) {
+        freeship_discount_amount =
+          vShip.discount_type === "percent"
+            ? (shipping_fee * vShip.discount_value) / 100
+            : vShip.discount_value;
+        if (freeship_discount_amount > shipping_fee)
+          freeship_discount_amount = shipping_fee;
+      }
+    }
+
+    const total_amount = subtotal - discount_amount + shipping_fee;
 
     const orderPayload = {
       user_id: req.user._id,
       items,
       total_amount,
       shipping_fee,
+      applied_voucher: applied_voucher || null,
+      applied_freeship_voucher: applied_freeship_voucher || null,
+      discount_amount,
+      freeship_discount_amount,
       delivery_address,
       payment: { method: payment_method, status: "pending" },
     };
 
+    let trackingNumber = null;
+    try {
+      const ghnData = await createOrderOnGHN(orderPayload);
+      trackingNumber = ghnData.order_code;
+    } catch (ghnError) {
+      console.error("Lỗi đồng bộ GHN:", ghnError);
+      return res
+        .status(400)
+        .json({ message: "Lỗi kết nối Giao Hàng Nhanh: " + ghnError.message });
+    }
+
+    orderPayload.shipment = {
+      status: "preparing",
+      tracking_number: trackingNumber,
+    };
+
     const createdOrder = await orderModel.createNew(orderPayload);
     const orderId = createdOrder.insertedId.toString();
+
+    if (applied_voucher) await voucherModel.decreaseUsage(applied_voucher);
+
+    if (applied_freeship_voucher)
+      await voucherModel.decreaseUsage(applied_freeship_voucher);
 
     await userModel.syncCart(req.user._id, []);
 
@@ -169,7 +304,6 @@ const cancelOrder = async (req, res) => {
   }
 };
 
-// Webhook xử lý cập nhật trạng thái từ Giao Hàng Nhanh
 const ghnWebhook = async (req, res) => {
   try {
     const payload = req.body;
@@ -182,9 +316,9 @@ const ghnWebhook = async (req, res) => {
       return res.status(400).json({ message: "Invalid payload" });
     }
 
-    // 1. Dịch trạng thái GHN sang trạng thái hệ thống
     let systemStatus = "";
     let shipmentStatus = "";
+    let paymentStatus = null;
 
     switch (ghnStatus) {
       case "ready_to_pick":
@@ -200,6 +334,7 @@ const ghnWebhook = async (req, res) => {
       case "delivered":
         systemStatus = "delivered";
         shipmentStatus = "delivered";
+        paymentStatus = "paid";
         break;
       case "cancel":
       case "return":
@@ -211,19 +346,11 @@ const ghnWebhook = async (req, res) => {
         return res.status(200).json({ message: "Status ignored" });
     }
 
-    // 2. Cập nhật vào Database dựa trên mã vận đơn (tracking_number)
-    await orderModel
-      .GET_DB()
-      .collection(COLLECTIONS.ORDERS)
-      .findOneAndUpdate(
-        { "shipment.tracking_number": trackingNumber },
-        {
-          $set: {
-            status: systemStatus,
-            "shipment.status": shipmentStatus,
-          },
-        },
-      );
+    await orderModel.updateShipmentStatus(
+      trackingNumber,
+      systemStatus,
+      shipmentStatus,
+    );
 
     // GHN yêu cầu HTTP 200 để xác nhận đã nhận thành công, nếu không họ sẽ gửi lại liên tục
     return res.status(200).json({ code: 200, message: "Success" });
