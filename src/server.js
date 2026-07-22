@@ -15,6 +15,7 @@ import { reviewRoute } from "./routes/reviewRoute.js";
 import { productRoute } from "./routes/productRoute.js";
 import { voucherRoute } from "./routes/voucherRoute.js";
 import { categoryRoute } from "./routes/categoryRoute.js";
+import { promotionRoute } from "./routes/promotionRoute.js";
 
 const START_SERVER = () => {
   const app = express();
@@ -35,6 +36,7 @@ const START_SERVER = () => {
   app.use("/api/v1/orders", orderRoute);
   app.use("/api/v1/vouchers", voucherRoute);
   app.use("/api/v1/reviews", reviewRoute);
+  app.use("/api/v1/promotions", promotionRoute);
 
   // Test route
   app.get("/", (req, res) => {

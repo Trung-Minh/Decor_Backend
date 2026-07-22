@@ -4,7 +4,7 @@ import { verifyToken } from "../middlewares/authMiddleware.js";
 
 const router = express.Router();
 
-router.get("/product/:productId", reviewController.getProductReviews);
+router.get("/:productId", reviewController.getProductReviews);
 
 router.post("/", verifyToken, reviewController.createReview);
 

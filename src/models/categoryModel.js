@@ -7,8 +7,8 @@ import { COLLECTIONS } from "../utils/constants.js";
 const CATEGORY_SCHEMA = Joi.object({
   name: Joi.string().required().min(2).max(50),
   description: Joi.string().allow(null, "").default(""),
-  created_at: Joi.date().timestamp("javascript").default(Date.now),
-  updated_at: Joi.date().timestamp("javascript").default(Date.now),
+  created_at: Joi.date().default(() => new Date()),
+  updated_at: Joi.date().default(() => new Date()),
   is_deleted: Joi.boolean().default(false),
 });
 

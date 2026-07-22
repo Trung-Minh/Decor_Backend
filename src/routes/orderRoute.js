@@ -4,12 +4,16 @@ import { verifyToken } from "../middlewares/authMiddleware.js";
 
 const router = express.Router();
 
-router.post("/shipping-fee", verifyToken, orderController.calculateShippingFee);
-router.post("/", verifyToken, orderController.createOrder);
-router.post("/webhook/momo", orderController.momoWebhook);
 router.post("/webhook/ghn", orderController.ghnWebhook);
+router.post("/webhook/momo", orderController.momoWebhook);
 
-router.get("/me", verifyToken, orderController.getMyOrders);
-router.patch("/:id/cancel", verifyToken, orderController.cancelOrder);
+router.use(verifyToken);
+
+router.post("/", orderController.createOrder);
+router.get("/me", orderController.getMyOrders);
+router.patch("/:id/cancel", orderController.cancelOrder);
+router.get("/momo-return", orderController.handleMoMoReturn);
+router.get("/zalopay-return", orderController.handleZaloPayReturn);
+router.post("/shipping-fee", orderController.calculateShippingFee);
 
 export const orderRoute = router;

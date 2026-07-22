@@ -11,8 +11,8 @@ const createMoMoPayment = async (orderId, amount, orderInfo) => {
   const accessKey = process.env.MOMO_ACCESS_KEY;
   const secretKey = process.env.MOMO_SECRET_KEY;
   const apiUrl = process.env.MOMO_API_URL;
-  const redirectUrl = `${process.env.CLIENT_URL}/checkout/success`; // Nơi trả về sau khi quét mã
-  const ipnUrl = `${process.env.SERVER_URL}/api/v1/orders/webhook/momo`; // Nơi MoMo gọi ngầm để báo kết quả
+  const redirectUrl = `${process.env.CLIENT_URL}/profile`;
+  const ipnUrl = `${process.env.SERVER_URL}/api/v1/orders/webhook/momo`;
 
   const requestId = orderId;
   const requestType = "captureWallet";
@@ -41,35 +41,44 @@ const createMoMoPayment = async (orderId, amount, orderInfo) => {
 };
 
 const createZaloPayPayment = async (orderId, amount, orderInfo) => {
-  const appId = process.env.ZALOPAY_APP_ID;
+  const appId = parseInt(process.env.ZALOPAY_APP_ID, 10);
   const key1 = process.env.ZALOPAY_KEY1;
   const apiUrl = process.env.ZALOPAY_API_URL;
 
   const embed_data = JSON.stringify({
-    redirecturl: `${process.env.CLIENT_URL}/checkout/success`,
+    redirecturl: `${process.env.CLIENT_URL}/profile?partnerCode=ZALOPAY&orderId=${orderId}`,
   });
   const items = JSON.stringify([{}]);
   const transID = Math.floor(Math.random() * 1000000);
   const app_trans_id = `${new Date().toISOString().slice(2, 10).replace(/-/g, "")}_${transID}`;
   const app_time = Date.now();
 
-  const rawSignature = `${appId}|${app_trans_id}|app_user|${amount}|${app_time}|${embed_data}|${items}`;
+  const app_user = "KaThoDe_Store";
+
+  const rawSignature = `${appId}|${app_trans_id}|${app_user}|${amount}|${app_time}|${embed_data}|${items}`;
   const mac = createHmacSha256(key1, rawSignature);
 
   const requestBody = {
     app_id: appId,
-    app_user: "KaThoDe_Store",
+    app_user: app_user,
     app_time,
     amount,
     app_trans_id,
     embed_data,
     item: items,
     description: orderInfo,
-    bank_code: "zalopayapp",
+    bank_code: "",
     mac,
   };
 
   const response = await axios.post(apiUrl, requestBody);
+
+  if (response.data.return_code !== 1) {
+    throw new Error(
+      `Lỗi ZaloPay: ${response.data.sub_return_message || response.data.return_message}`,
+    );
+  }
+
   return response.data.order_url;
 };
 

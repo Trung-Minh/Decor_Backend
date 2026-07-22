@@ -60,8 +60,8 @@ const USER_SCHEMA = Joi.object({
   status: Joi.string().valid("active", "inactive", "banned").default("active"),
   refresh_token: Joi.string().allow(null, "").default(null),
   addresses: Joi.array().items(ADDRESS_SCHEMA).default([]),
-  created_at: Joi.date().timestamp("javascript").default(Date.now),
-  updated_at: Joi.date().timestamp("javascript").default(Date.now),
+  created_at: Joi.date().default(() => new Date()),
+  updated_at: Joi.date().default(() => new Date()),
   is_deleted: Joi.boolean().default(false),
 });
 
