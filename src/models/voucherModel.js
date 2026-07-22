@@ -12,8 +12,10 @@ const VOUCHER_SCHEMA = Joi.object({
   usage_limit: Joi.number().min(0).default(0),
   start_date: Joi.date().timestamp("javascript").required(),
   end_date: Joi.date().timestamp("javascript").required(),
-  created_at: Joi.date().timestamp("javascript").default(Date.now),
-  updated_at: Joi.date().timestamp("javascript").default(Date.now),
+  is_public: Joi.boolean().default(true),
+
+  created_at: Joi.date().default(() => new Date()),
+  updated_at: Joi.date().default(() => new Date()),
   is_deleted: Joi.boolean().default(false),
 });
 
@@ -29,7 +31,7 @@ const createNew = async (data) => {
   }
 };
 
-// Hàm lấy thông tin Voucher qua mã code (Bỏ qua các voucher đã bị xóa)
+// Hàm lấy thông tin Voucher qua mã code
 const getVoucherByCode = async (code) => {
   try {
     return await GET_DB().collection(COLLECTIONS.VOUCHERS).findOne({
@@ -66,6 +68,7 @@ const getAvailableVouchers = async () => {
       .collection(COLLECTIONS.VOUCHERS)
       .find({
         is_deleted: false,
+        is_public: true,
         usage_limit: { $gt: 0 },
         start_date: { $lte: now },
         end_date: { $gte: now },
@@ -77,9 +80,28 @@ const getAvailableVouchers = async () => {
   }
 };
 
+// Hàm cộng lại số lượng sử dụng của Voucher đi 1 (Dùng khi hủy đơn)
+const increaseUsage = async (code) => {
+  try {
+    return await GET_DB()
+      .collection(COLLECTIONS.VOUCHERS)
+      .findOneAndUpdate(
+        { code: code.trim().toUpperCase() },
+        {
+          $inc: { usage_limit: 1 },
+          $set: { updated_at: Date.now() },
+        },
+        { returnDocument: "after" },
+      );
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
 export const voucherModel = {
   createNew,
   getVoucherByCode,
   decreaseUsage,
   getAvailableVouchers,
+  increaseUsage,
 };

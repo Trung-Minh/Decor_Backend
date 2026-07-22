@@ -5,7 +5,6 @@ import { voucherModel } from "../models/voucherModel.js";
 import { paymentService } from "../services/paymentService.js";
 
 const createOrderOnGHN = async (orderData) => {
-  // 1. Tính toán tổng cân nặng từ DB để gửi GHN
   let total_weight = 0;
   for (const item of orderData.items) {
     const product = await productModel.getProductById(
@@ -18,9 +17,9 @@ const createOrderOnGHN = async (orderData) => {
     }
   }
 
-  // 2. Cấu trúc Payload theo chuẩn GHN
   const ghnPayload = {
     payment_type_id: 1,
+    cod_amount: orderData.payment.method === "cod" ? orderData.total_amount : 0,
     note: "Đơn hàng từ hệ thống",
     required_note: "KHONGCHOXEMHANG",
     to_name: orderData.delivery_address.receiver_name,
@@ -37,7 +36,7 @@ const createOrderOnGHN = async (orderData) => {
     items: orderData.items.map((item) => ({
       name: item.name,
       quantity: item.quantity,
-      price: Math.round(item.price), // Tránh lỗi số thập phân
+      price: Math.round(item.price),
     })),
   };
 
@@ -76,17 +75,30 @@ const createOrder = async (req, res) => {
       applied_freeship_voucher,
     } = req.body;
 
-    // Tính tổng tiền hàng (subtotal)
+    // 1. KIỂM TRA TỒN KHO
+    for (const item of items) {
+      const product = await productModel.getProductById(
+        item.product_id || item.id,
+      );
+      if (!product) {
+        return res
+          .status(404)
+          .json({ message: `Sản phẩm không tồn tại trong hệ thống!` });
+      }
+      if (product.stock_quantity < item.quantity) {
+        return res.status(400).json({
+          message: `Sản phẩm "${product.name}" chỉ còn lại ${product.stock_quantity} sản phẩm trong kho!`,
+        });
+      }
+    }
+
     const subtotal = items.reduce(
       (sum, item) => sum + item.price * item.quantity,
       0,
     );
-
-    // LOGIC VOUCHER
     let discount_amount = 0;
     let freeship_discount_amount = 0;
 
-    // 1. Kiểm tra Voucher Đơn hàng
     if (applied_voucher) {
       const vOrder = await voucherModel.getVoucherByCode(applied_voucher);
       if (
@@ -102,7 +114,6 @@ const createOrder = async (req, res) => {
       }
     }
 
-    // 2. Kiểm tra Voucher Freeship
     if (applied_freeship_voucher) {
       const vShip = await voucherModel.getVoucherByCode(
         applied_freeship_voucher,
@@ -134,64 +145,75 @@ const createOrder = async (req, res) => {
       freeship_discount_amount,
       delivery_address,
       payment: { method: payment_method, status: "pending" },
+      shipment: { status: "preparing", tracking_number: null },
     };
 
-    let trackingNumber = null;
-    try {
-      const ghnData = await createOrderOnGHN(orderPayload);
-      trackingNumber = ghnData.order_code;
-    } catch (ghnError) {
-      console.error("Lỗi đồng bộ GHN:", ghnError);
-      return res
-        .status(400)
-        .json({ message: "Lỗi kết nối Giao Hàng Nhanh: " + ghnError.message });
-    }
-
-    orderPayload.shipment = {
-      status: "preparing",
-      tracking_number: trackingNumber,
-    };
-
+    // 2. LƯU ĐƠN HÀNG VÀO DATABASE
     const createdOrder = await orderModel.createNew(orderPayload);
     const orderId = createdOrder.insertedId.toString();
 
+    // 3. TRỪ KHO VÀ VOUCHER NGAY LẬP TỨC
+    for (const item of items) {
+      await productModel.decreaseStock(
+        item.product_id || item.id,
+        item.quantity,
+      );
+    }
     if (applied_voucher) await voucherModel.decreaseUsage(applied_voucher);
-
     if (applied_freeship_voucher)
       await voucherModel.decreaseUsage(applied_freeship_voucher);
 
+    // Dọn giỏ hàng
     await userModel.syncCart(req.user._id, []);
 
+    // 4. NẾU LÀ COD -> ĐẨY GHN NGAY
     if (payment_method === "cod") {
+      try {
+        const ghnData = await createOrderOnGHN(orderPayload);
+        await orderModel.updateTrackingNumber(orderId, ghnData.order_code);
+      } catch (ghnError) {
+        console.error("Lỗi đồng bộ GHN (COD):", ghnError);
+      }
       return res
         .status(201)
         .json({ message: "Đặt hàng thành công", orderId, payUrl: null });
     }
 
-    const orderInfo = `Thanh toan don hang ${orderId} tai KaThoDe`;
+    // 5. NẾU LÀ ONLINE -> TẠO LINK THANH TOÁN
+    try {
+      const orderInfo = `Thanh toan don hang ${orderId} tai KaThoDe`;
+      let payUrl = null;
 
-    if (payment_method === "momo") {
-      const payUrl = await paymentService.createMoMoPayment(
-        orderId,
-        total_amount,
-        orderInfo,
-      );
+      if (payment_method === "momo") {
+        payUrl = await paymentService.createMoMoPayment(
+          orderId,
+          total_amount,
+          orderInfo,
+        );
+      } else if (payment_method === "zalopay") {
+        payUrl = await paymentService.createZaloPayPayment(
+          orderId,
+          total_amount,
+          orderInfo,
+        );
+      }
       return res
         .status(201)
-        .json({ message: "Redirecting to MoMo...", orderId, payUrl });
-    }
+        .json({ message: "Redirecting...", orderId, payUrl });
+    } catch (paymentError) {
+      // HOÀN TRẢ NẾU LỖI TẠO LINK
+      for (const item of items) {
+        await productModel.increaseStock(
+          item.product_id || item.id,
+          item.quantity,
+        );
+      }
+      if (applied_voucher) await voucherModel.increaseUsage(applied_voucher);
+      if (applied_freeship_voucher)
+        await voucherModel.increaseUsage(applied_freeship_voucher);
 
-    if (payment_method === "zalopay") {
-      const order_url = await paymentService.createZaloPayPayment(
-        orderId,
-        total_amount,
-        orderInfo,
-      );
-      return res.status(201).json({
-        message: "Redirecting to ZaloPay...",
-        orderId,
-        payUrl: order_url,
-      });
+      await orderModel.deleteOrder(orderId);
+      throw paymentError;
     }
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -201,12 +223,153 @@ const createOrder = async (req, res) => {
 const momoWebhook = async (req, res) => {
   try {
     const { orderId, resultCode, transId } = req.body;
+    const orderData = await orderModel.getOrderById(orderId);
+    if (!orderData) return res.status(200).json({ message: "Order not found" });
+
+    // 1. THANH TOÁN THÀNH CÔNG
     if (resultCode === 0) {
       await orderModel.updatePaymentStatus(orderId, "paid", transId);
-    } else {
-      await orderModel.updatePaymentStatus(orderId, "failed", transId);
+      if (orderData && !orderData.shipment?.tracking_number) {
+        try {
+          const ghnData = await createOrderOnGHN(orderData);
+          await orderModel.updateTrackingNumber(orderId, ghnData.order_code);
+        } catch (err) {
+          console.error("Lỗi đẩy GHN từ Webhook:", err);
+        }
+      }
+    }
+    // 2. THANH TOÁN THẤT BẠI
+    else {
+      if (orderData && orderData.payment.status === "pending") {
+        // HOÀN TRẢ KHO & VOUCHER KHI HỦY
+        for (const item of orderData.items) {
+          await productModel.increaseStock(item.product_id, item.quantity);
+        }
+        if (orderData.applied_voucher)
+          await voucherModel.increaseUsage(orderData.applied_voucher);
+        if (orderData.applied_freeship_voucher)
+          await voucherModel.increaseUsage(orderData.applied_freeship_voucher);
+
+        const restoredCart = orderData.items.map((item) => ({
+          id: item.product_id.toString(),
+          name: item.name,
+          price: item.price,
+          quantity: item.quantity,
+          color: item.color,
+          size: item.size,
+          image: item.image,
+        }));
+        await userModel.syncCart(orderData.user_id, restoredCart);
+        await orderModel.deleteOrder(orderId);
+      }
     }
     return res.status(200).json({ message: "Received" });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+const handleMoMoReturn = async (req, res) => {
+  try {
+    const { orderId, resultCode, transId } = req.query;
+    if (!orderId || !resultCode)
+      return res.status(400).json({ message: "Thiếu tham số" });
+
+    const orderData = await orderModel.getOrderById(orderId);
+    if (!orderData || orderData.payment.status !== "pending") {
+      return res.status(200).json({ message: "Đơn hàng đã được xử lý" });
+    }
+
+    if (resultCode === "0") {
+      await orderModel.updatePaymentStatus(orderId, "paid", transId);
+      if (!orderData.shipment?.tracking_number) {
+        try {
+          const ghnData = await createOrderOnGHN(orderData);
+          await orderModel.updateTrackingNumber(orderId, ghnData.order_code);
+        } catch (err) {
+          console.error("Lỗi đẩy GHN:", err);
+        }
+      }
+      return res.status(200).json({ message: "Thành công!" });
+    } else {
+      // HOÀN TRẢ KHI HỦY GIAO DỊCH
+      for (const item of orderData.items) {
+        await productModel.increaseStock(item.product_id, item.quantity);
+      }
+      if (orderData.applied_voucher)
+        await voucherModel.increaseUsage(orderData.applied_voucher);
+      if (orderData.applied_freeship_voucher)
+        await voucherModel.increaseUsage(orderData.applied_freeship_voucher);
+
+      const restoredCart = orderData.items.map((item) => ({
+        id: item.product_id.toString(),
+        name: item.name,
+        price: item.price,
+        quantity: item.quantity,
+        color: item.color,
+        size: item.size,
+        image: item.image,
+      }));
+      await userModel.syncCart(orderData.user_id, restoredCart);
+      await orderModel.deleteOrder(orderId);
+
+      return res
+        .status(200)
+        .json({ message: "Giao dịch thất bại.", restored_cart: restoredCart });
+    }
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+const handleZaloPayReturn = async (req, res) => {
+  try {
+    const { orderId, status, apptransid } = req.query;
+    if (!orderId || !status)
+      return res.status(400).json({ message: "Thiếu tham số" });
+
+    const orderData = await orderModel.getOrderById(orderId);
+    if (!orderData || orderData.payment.status !== "pending") {
+      return res.status(200).json({ message: "Đơn hàng đã được xử lý" });
+    }
+
+    if (status === "1") {
+      await orderModel.updatePaymentStatus(orderId, "paid", apptransid);
+      if (!orderData.shipment?.tracking_number) {
+        try {
+          const ghnData = await createOrderOnGHN(orderData);
+          await orderModel.updateTrackingNumber(orderId, ghnData.order_code);
+        } catch (err) {
+          console.error("Lỗi đẩy GHN:", err);
+        }
+      }
+      return res.status(200).json({ message: "Thành công!" });
+    } else {
+      // HOÀN TRẢ KHI HỦY GIAO DỊCH
+      for (const item of orderData.items) {
+        await productModel.increaseStock(item.product_id, item.quantity);
+      }
+      if (orderData.applied_voucher)
+        await voucherModel.increaseUsage(orderData.applied_voucher);
+      if (orderData.applied_freeship_voucher)
+        await voucherModel.increaseUsage(orderData.applied_freeship_voucher);
+
+      const restoredCart = orderData.items.map((item) => ({
+        id: item.product_id.toString(),
+        name: item.name,
+        price: item.price,
+        quantity: item.quantity,
+        color: item.color,
+        size: item.size,
+        image: item.image,
+      }));
+      await userModel.syncCart(orderData.user_id, restoredCart);
+      await orderModel.deleteOrder(orderId);
+
+      return res
+        .status(200)
+        .json({ message: "Giao dịch thất bại.", restored_cart: restoredCart });
+    }
   } catch (error) {
     res.status(500).json({ message: error.message });
   }
@@ -287,16 +450,35 @@ const cancelOrder = async (req, res) => {
     const orderId = req.params.id;
     const userId = req.user._id;
 
-    const updatedOrder = await orderModel.cancelOrder(orderId, userId);
+    // 1. Tìm đơn hàng trước để lấy thông tin sản phẩm và voucher
+    const orderToCancel = await orderModel.getOrderById(orderId);
+    if (!orderToCancel || orderToCancel.status === "cancelled") {
+      return res
+        .status(400)
+        .json({ message: "Đơn hàng không tồn tại hoặc đã bị hủy!" });
+    }
 
+    // 2. Chuyển trạng thái sang cancelled
+    const updatedOrder = await orderModel.cancelOrder(orderId, userId);
     if (!updatedOrder) {
-      return res.status(400).json({
-        message: "Không thể hủy! Đơn hàng không tồn tại hoặc đã được xử lý.",
-      });
+      return res
+        .status(400)
+        .json({ message: "Không thể hủy! Đơn hàng đã được xử lý." });
+    }
+
+    // 3. HOÀN TRẢ KHO & VOUCHER KHI KHÁCH CHỦ ĐỘNG HỦY TRONG PROFILE
+    for (const item of orderToCancel.items) {
+      await productModel.increaseStock(item.product_id, item.quantity);
+    }
+    if (orderToCancel.applied_voucher) {
+      await voucherModel.increaseUsage(orderToCancel.applied_voucher);
+    }
+    if (orderToCancel.applied_freeship_voucher) {
+      await voucherModel.increaseUsage(orderToCancel.applied_freeship_voucher);
     }
 
     return res.status(200).json({
-      message: "Hủy đơn hàng thành công",
+      message: "Hủy đơn hàng thành công, đã hoàn lại kho và voucher",
       order: updatedOrder,
     });
   } catch (error) {
@@ -367,4 +549,6 @@ export const orderController = {
   calculateShippingFee,
   getMyOrders,
   cancelOrder,
+  handleMoMoReturn,
+  handleZaloPayReturn,
 };

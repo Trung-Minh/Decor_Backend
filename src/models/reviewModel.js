@@ -16,11 +16,11 @@ const REVIEW_SCHEMA = Joi.object({
   // Shop có thể phản hồi lại đánh giá
   shop_reply: Joi.object({
     comment: Joi.string().required(),
-    replied_at: Joi.date().timestamp("javascript").default(Date.now),
+    replied_at: Joi.date().default(() => new Date()),
   }).default(null),
 
-  created_at: Joi.date().timestamp("javascript").default(Date.now),
-  updated_at: Joi.date().timestamp("javascript").default(Date.now),
+  created_at: Joi.date().default(() => new Date()),
+  updated_at: Joi.date().default(() => new Date()),
 });
 
 const createNew = async (data) => {

@@ -59,7 +59,8 @@ const ORDER_SCHEMA = Joi.object({
   status: Joi.string()
     .valid("pending", "processing", "shipped", "delivered", "cancelled")
     .default("pending"),
-  created_at: Joi.date().timestamp("javascript").default(Date.now),
+  created_at: Joi.date().default(() => new Date()),
+  updated_at: Joi.date().default(() => new Date()),
 });
 
 const createNew = async (data) => {
@@ -179,6 +180,40 @@ const checkUserPurchasedProduct = async (userId, productId) => {
   }
 };
 
+const getOrderById = async (orderId) => {
+  try {
+    return await GET_DB()
+      .collection(COLLECTIONS.ORDERS)
+      .findOne({ _id: new ObjectId(orderId) });
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
+const updateTrackingNumber = async (orderId, trackingNumber) => {
+  try {
+    return await GET_DB()
+      .collection(COLLECTIONS.ORDERS)
+      .findOneAndUpdate(
+        { _id: new ObjectId(orderId) },
+        { $set: { "shipment.tracking_number": trackingNumber } },
+        { returnDocument: "after" },
+      );
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
+const deleteOrder = async (orderId) => {
+  try {
+    return await GET_DB()
+      .collection(COLLECTIONS.ORDERS)
+      .deleteOne({ _id: new ObjectId(orderId) });
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
 export const orderModel = {
   createNew,
   updatePaymentStatus,
@@ -186,4 +221,7 @@ export const orderModel = {
   cancelOrder,
   updateShipmentStatus,
   checkUserPurchasedProduct,
+  getOrderById,
+  updateTrackingNumber,
+  deleteOrder,
 };

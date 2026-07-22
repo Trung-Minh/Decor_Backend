@@ -62,8 +62,8 @@ const PRODUCT_COLLECTION_SCHEMA = Joi.object({
     .items(Joi.string().custom(objectIdValidator))
     .default([]),
 
-  created_at: Joi.date().timestamp("javascript").default(Date.now),
-  updated_at: Joi.date().timestamp("javascript").default(Date.now),
+  created_at: Joi.date().default(() => new Date()),
+  updated_at: Joi.date().default(() => new Date()),
   is_deleted: Joi.boolean().default(false),
 });
 
@@ -100,21 +100,18 @@ const createNew = async (data) => {
 const getAllProducts = async (filters = {}) => {
   try {
     const matchStage = { is_deleted: false };
+    const now = new Date();
 
     // Dynamic filters
-    if (filters.category_id) {
+    if (filters.category_id)
       matchStage["category._id"] = toObjectId(filters.category_id);
-    }
-    if (filters.search) {
+    if (filters.search)
       matchStage.name = { $regex: filters.search, $options: "i" };
-    }
-    if (filters.exclude) {
-      matchStage._id = { $ne: toObjectId(filters.exclude) };
-    }
+    if (filters.exclude) matchStage._id = { $ne: toObjectId(filters.exclude) };
 
     const pipeline = [
       { $match: matchStage },
-      // $lookup để join với collection reviews để tính toán rating và reviewCount
+      // LOOKUP REVIEWS
       {
         $lookup: {
           from: COLLECTIONS.REVIEWS,
@@ -123,33 +120,135 @@ const getAllProducts = async (filters = {}) => {
           as: "product_reviews",
         },
       },
-      // Tính toán các trường rating và reviewCount dựa trên mảng product_reviews
+      // LOOKUP PROMOTIONS
+      {
+        $lookup: {
+          from: COLLECTIONS.PROMOTIONS,
+          localField: "promotion_ids",
+          foreignField: "_id",
+          as: "promotions_data",
+        },
+      },
+      // LỌC KHUYẾN MÃI CÒN HẠN
+      {
+        $addFields: {
+          valid_promotions: {
+            $filter: {
+              input: "$promotions_data",
+              as: "promo",
+              cond: {
+                $and: [
+                  { $eq: ["$$promo.is_deleted", false] },
+                  { $lte: ["$$promo.start_date", now] },
+                  { $gte: ["$$promo.end_date", now] },
+                ],
+              },
+            },
+          },
+        },
+      },
+      // TÍNH TOÁN GIÁ & % GIẢM GIÁ
       {
         $addFields: {
           reviewCount: { $size: "$product_reviews" },
           rating: {
             $cond: {
-              // Nếu có đánh giá thì tính trung bình, không thì trả về 5 mặc định
               if: { $gt: [{ $size: "$product_reviews" }, 0] },
               then: { $avg: "$product_reviews.rating" },
               else: 5,
             },
           },
+          active_promo: { $arrayElemAt: ["$valid_promotions", 0] },
         },
       },
-      // Dọn dẹp các trường không cần thiết trước khi trả về kết quả
+      {
+        $addFields: {
+          originalPrice: "$price",
+          price: {
+            $cond: {
+              if: { $not: ["$active_promo"] },
+              then: "$price",
+              else: {
+                $max: [
+                  { $multiply: ["$price", 0.1] },
+                  {
+                    $cond: {
+                      if: { $eq: ["$active_promo.discount_type", "percent"] },
+                      then: {
+                        $subtract: [
+                          "$price",
+                          {
+                            $divide: [
+                              {
+                                $multiply: [
+                                  "$price",
+                                  {
+                                    $min: [90, "$active_promo.discount_value"],
+                                  },
+                                ],
+                              },
+                              100,
+                            ],
+                          },
+                        ],
+                      },
+                      else: {
+                        $subtract: ["$price", "$active_promo.discount_value"],
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+          discountRate: {
+            $cond: {
+              if: { $not: ["$active_promo"] },
+              then: 0,
+              else: {
+                $min: [
+                  90,
+                  {
+                    $cond: {
+                      if: { $eq: ["$active_promo.discount_type", "percent"] },
+                      then: "$active_promo.discount_value",
+                      else: {
+                        $round: [
+                          {
+                            $multiply: [
+                              {
+                                $divide: [
+                                  "$active_promo.discount_value",
+                                  "$price",
+                                ],
+                              },
+                              100,
+                            ],
+                          },
+                          0,
+                        ],
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+      // DỌN DẸP DỮ LIỆU
       {
         $project: {
           product_reviews: 0,
+          promotions_data: 0,
+          valid_promotions: 0,
+          active_promo: 0,
         },
       },
       { $sort: { created_at: -1 } },
     ];
 
-    // Limit giới hạn số lượng trả về
-    if (filters.limit) {
-      pipeline.push({ $limit: Number(filters.limit) });
-    }
+    if (filters.limit) pipeline.push({ $limit: Number(filters.limit) });
 
     return await GET_DB()
       .collection(COLLECTIONS.PRODUCTS)
@@ -162,12 +261,159 @@ const getAllProducts = async (filters = {}) => {
 
 const getProductById = async (id) => {
   try {
-    return await GET_DB()
+    const now = new Date();
+
+    const pipeline = [
+      {
+        $match: {
+          _id: toObjectId(id),
+          is_deleted: false,
+        },
+      },
+      // LOOKUP REVIEWS
+      {
+        $lookup: {
+          from: COLLECTIONS.REVIEWS,
+          localField: "_id",
+          foreignField: "product_id",
+          as: "product_reviews",
+        },
+      },
+      // LOOKUP PROMOTIONS
+      {
+        $lookup: {
+          from: COLLECTIONS.PROMOTIONS,
+          localField: "promotion_ids",
+          foreignField: "_id",
+          as: "promotions_data",
+        },
+      },
+      // LỌC KHUYẾN MÃI CÒN HẠN
+      {
+        $addFields: {
+          valid_promotions: {
+            $filter: {
+              input: "$promotions_data",
+              as: "promo",
+              cond: {
+                $and: [
+                  { $eq: ["$$promo.is_deleted", false] },
+                  { $lte: ["$$promo.start_date", now] },
+                  { $gte: ["$$promo.end_date", now] },
+                ],
+              },
+            },
+          },
+        },
+      },
+      // TÍNH TOÁN RATING, REVIEW COUNT & ACTIVE PROMO
+      {
+        $addFields: {
+          reviewCount: { $size: "$product_reviews" },
+          rating: {
+            $cond: {
+              if: { $gt: [{ $size: "$product_reviews" }, 0] },
+              then: { $avg: "$product_reviews.rating" },
+              else: 5,
+            },
+          },
+          active_promo: { $arrayElemAt: ["$valid_promotions", 0] },
+        },
+      },
+      // TÍNH GIÁ THỰC TẾ & % GIẢM GIÁ
+      {
+        $addFields: {
+          originalPrice: "$price",
+          price: {
+            $cond: {
+              if: { $not: ["$active_promo"] },
+              then: "$price",
+              else: {
+                $max: [
+                  { $multiply: ["$price", 0.1] },
+                  {
+                    $cond: {
+                      if: { $eq: ["$active_promo.discount_type", "percent"] },
+                      then: {
+                        $subtract: [
+                          "$price",
+                          {
+                            $divide: [
+                              {
+                                $multiply: [
+                                  "$price",
+                                  {
+                                    $min: [90, "$active_promo.discount_value"],
+                                  },
+                                ],
+                              },
+                              100,
+                            ],
+                          },
+                        ],
+                      },
+                      else: {
+                        $subtract: ["$price", "$active_promo.discount_value"],
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+          discountRate: {
+            $cond: {
+              if: { $not: ["$active_promo"] },
+              then: 0,
+              else: {
+                $min: [
+                  90,
+                  {
+                    $cond: {
+                      if: { $eq: ["$active_promo.discount_type", "percent"] },
+                      then: "$active_promo.discount_value",
+                      else: {
+                        $round: [
+                          {
+                            $multiply: [
+                              {
+                                $divide: [
+                                  "$active_promo.discount_value",
+                                  "$price",
+                                ],
+                              },
+                              100,
+                            ],
+                          },
+                          0,
+                        ],
+                      },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+      // DỌN DẸP DỮ LIỆU THỪA
+      {
+        $project: {
+          product_reviews: 0,
+          promotions_data: 0,
+          valid_promotions: 0,
+          active_promo: 0,
+        },
+      },
+    ];
+
+    const result = await GET_DB()
       .collection(COLLECTIONS.PRODUCTS)
-      .findOne({
-        _id: toObjectId(id),
-        is_deleted: false,
-      });
+      .aggregate(pipeline)
+      .toArray();
+
+    // aggregate trả về mảng, lấy phần tử đầu tiên
+    return result[0] || null;
   } catch (error) {
     throw new Error(error);
   }
@@ -190,7 +436,7 @@ const updateProduct = async (id, updateData) => {
     const updateDoc = {
       $set: {
         ...updateData,
-        updated_at: Date.now(),
+        updated_at: new Date(),
       },
     };
 
@@ -205,6 +451,32 @@ const updateProduct = async (id, updateData) => {
   }
 };
 
+const decreaseStock = async (productId, quantity) => {
+  try {
+    return await GET_DB()
+      .collection(COLLECTIONS.PRODUCTS)
+      .updateOne(
+        { _id: new ObjectId(productId) },
+        { $inc: { stock_quantity: -quantity } },
+      );
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
+const increaseStock = async (productId, quantity) => {
+  try {
+    return await GET_DB()
+      .collection(COLLECTIONS.PRODUCTS)
+      .updateOne(
+        { _id: new ObjectId(productId) },
+        { $inc: { stock_quantity: quantity } },
+      );
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
 const softDeleteProduct = async (id) => {
   try {
     const result = await GET_DB()
@@ -214,7 +486,7 @@ const softDeleteProduct = async (id) => {
         {
           $set: {
             is_deleted: true,
-            updated_at: Date.now(),
+            updated_at: new Date(),
           },
         },
       );
@@ -230,4 +502,6 @@ export const productModel = {
   getProductById,
   updateProduct,
   softDeleteProduct,
+  decreaseStock,
+  increaseStock,
 };
