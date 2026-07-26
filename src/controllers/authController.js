@@ -51,11 +51,6 @@ const login = async (req, res) => {
         message: "Tài khoản của bạn đã bị khóa! Vui lòng liên hệ hỗ trợ.",
       });
     }
-    if (user.status === "inactive") {
-      return res
-        .status(403)
-        .json({ message: "Tài khoản của bạn hiện đang vô hiệu hóa!" });
-    }
 
     if (!user.password_hash)
       return res.status(400).json({
@@ -114,7 +109,7 @@ const googleCallback = async (req, res) => {
   const user = req.user;
   const clientURL = process.env.CLIENT_URL;
 
-  if (user.status === "banned" || user.status === "inactive") {
+  if (user.status === "banned") {
     return res.redirect(`${clientURL}/login?error=account_locked`);
   }
 
@@ -147,7 +142,7 @@ const refreshToken = async (req, res) => {
     const decoded = jwt.verify(refreshToken, process.env.JWT_SECRET);
 
     // Kiểm tra trạng thái tài khoản khi làm mới Token
-    if (user.status === "banned" || user.status === "inactive") {
+    if (user.status === "banned") {
       return res.status(403).json({
         message:
           "Tài khoản của bạn đã bị khóa, không thể gia hạn phiên đăng nhập!",

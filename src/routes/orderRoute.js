@@ -3,6 +3,7 @@ import { orderController } from "../controllers/orderController.js";
 import {
   verifyToken,
   verifyStaffOrAdmin,
+  verifyActiveCustomer,
 } from "../middlewares/authMiddleware.js";
 
 const router = express.Router();
@@ -12,7 +13,7 @@ router.post("/webhook/momo", orderController.momoWebhook);
 
 router.use(verifyToken);
 
-router.post("/", orderController.createOrder);
+router.post("/", verifyActiveCustomer, orderController.createOrder);
 router.get("/me", orderController.getMyOrders);
 router.patch("/:id/cancel", orderController.cancelOrder);
 router.get("/momo-return", orderController.handleMoMoReturn);
