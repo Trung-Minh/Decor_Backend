@@ -1,5 +1,6 @@
 // server/src/controllers/userController.js
 import { userModel } from "../models/userModel.js";
+import { orderModel } from "../models/orderModel.js";
 
 const getProfile = async (req, res) => {
   try {
@@ -104,12 +105,99 @@ const syncCart = async (req, res) => {
   }
 };
 
+// Lấy tất cả người dùng
+const getAllUsersAdmin = async (req, res) => {
+  try {
+    const users = await userModel.getAllUsers();
+    res.status(200).json(users);
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// Lấy chi tiết user + lịch sử mua hàng
+const getUserByIdAdmin = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    // Lấy thông tin user
+    const user = await userModel.findById(id);
+    if (!user) {
+      return res.status(404).json({ message: "Không tìm thấy người dùng!" });
+    }
+
+    // Bảo mật: Xóa các trường không cần thiết
+    delete user.password_hash;
+    delete user.refresh_token;
+
+    // Lấy thêm toàn bộ lịch sử mua hàng của user này
+    const orders = await orderModel.getOrdersByUserId(id);
+
+    // Gộp data trả về
+    res.status(200).json({ ...user, orders });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// Phân quyền
+const updateUserRole = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { role } = req.body;
+
+    if (!["customer", "staff", "admin"].includes(role)) {
+      return res.status(400).json({ message: "Quyền không hợp lệ!" });
+    }
+
+    const updatedUser = await userModel.updateUserRole(id, role);
+    if (!updatedUser) {
+      return res.status(404).json({ message: "Không tìm thấy người dùng!" });
+    }
+
+    delete updatedUser.password_hash;
+    res
+      .status(200)
+      .json({ message: "Cập nhật phân quyền thành công!", user: updatedUser });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// Khóa/Mở khóa tài khoản
+const updateUserStatus = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status } = req.body;
+
+    if (!["active", "inactive", "banned"].includes(status)) {
+      return res.status(400).json({ message: "Trạng thái không hợp lệ!" });
+    }
+
+    const updatedUser = await userModel.updateUserStatus(id, status);
+    if (!updatedUser) {
+      return res.status(404).json({ message: "Không tìm thấy người dùng!" });
+    }
+
+    delete updatedUser.password_hash;
+    res
+      .status(200)
+      .json({ message: "Cập nhật trạng thái thành công!", user: updatedUser });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
 export const userController = {
-  getProfile,
-  updateProfile,
   addAddress,
+  getProfile,
+  getAllUsersAdmin,
+  getUserByIdAdmin,
+  updateProfile,
   updateAddress,
+  updateUserRole,
+  updateUserStatus,
   setDefaultAddress,
-  deleteAddress,
   syncCart,
+  deleteAddress,
 };

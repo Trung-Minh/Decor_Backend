@@ -55,7 +55,7 @@ const USER_SCHEMA = Joi.object({
       "string.pattern.base":
         "Số điện thoại không đúng định dạng 10 số tại Việt Nam!",
     }),
-  role: Joi.string().valid("customer", "admin").default("customer"),
+  role: Joi.string().valid("customer", "staff", "admin").default("customer"),
   cart_items: Joi.array().default([]),
   status: Joi.string().valid("active", "inactive", "banned").default("active"),
   refresh_token: Joi.string().allow(null, "").default(null),
@@ -98,6 +98,47 @@ const findById = async (id) => {
   }
 };
 
+const getAllUsers = async () => {
+  try {
+    return await GET_DB()
+      .collection(COLLECTIONS.USERS)
+      .find({ is_deleted: false })
+      .project({ password_hash: 0, refresh_token: 0, cart_items: 0 })
+      .sort({ created_at: -1 })
+      .toArray();
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
+const updateUserRole = async (userId, role) => {
+  try {
+    return await GET_DB()
+      .collection(COLLECTIONS.USERS)
+      .findOneAndUpdate(
+        { _id: new ObjectId(userId), is_deleted: false },
+        { $set: { role: role, updated_at: new Date() } },
+        { returnDocument: "after" },
+      );
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
+const updateUserStatus = async (userId, status) => {
+  try {
+    return await GET_DB()
+      .collection(COLLECTIONS.USERS)
+      .findOneAndUpdate(
+        { _id: new ObjectId(userId), is_deleted: false },
+        { $set: { status: status, updated_at: new Date() } },
+        { returnDocument: "after" },
+      );
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
 const updateProfile = async (userId, data) => {
   try {
     const updateDoc = {
@@ -105,7 +146,7 @@ const updateProfile = async (userId, data) => {
         fullname: data.fullname,
         phone: data.phone,
         avatar_url: data.avatar_url,
-        updated_at: Date.now(),
+        updated_at: new Date(),
       },
     };
     return await GET_DB()
@@ -154,8 +195,8 @@ const addAddress = async (userId, addressData) => {
         name: addressData.province.name,
       },
       is_default: isFirstAddress,
-      created_at: Date.now(),
-      updated_at: Date.now(),
+      created_at: new Date(),
+      updated_at: new Date(),
     };
 
     return await db.findOneAndUpdate(
@@ -182,7 +223,7 @@ const updateAddress = async (userId, addressId, addressData) => {
             "addresses.$.ward": addressData.ward,
             "addresses.$.district": addressData.district,
             "addresses.$.province": addressData.province,
-            "addresses.$.updated_at": Date.now(),
+            "addresses.$.updated_at": new Date(),
           },
         },
         { returnDocument: "after" },
@@ -228,7 +269,7 @@ const setDefaultAddress = async (userId, addressId) => {
 
     return await db.findOneAndUpdate(
       { _id: new ObjectId(userId), "addresses._id": addressId },
-      { $set: { "addresses.$.is_default": true, updated_at: Date.now() } },
+      { $set: { "addresses.$.is_default": true, updated_at: new Date() } },
       { returnDocument: "after" },
     );
   } catch (error) {
@@ -244,7 +285,7 @@ const syncCart = async (userId, payload) => {
     if (action === "SYNC_ALL") {
       return await db.findOneAndUpdate(
         { _id: new ObjectId(userId) },
-        { $set: { cart_items: cartItems, updated_at: Date.now() } },
+        { $set: { cart_items: cartItems, updated_at: new Date() } },
         { returnDocument: "after" },
       );
     }
@@ -259,7 +300,7 @@ const syncCart = async (userId, payload) => {
         },
         {
           $inc: { "cart_items.$.quantity": item.quantity },
-          $set: { updated_at: Date.now() },
+          $set: { updated_at: new Date() },
         },
         { returnDocument: "after" },
       );
@@ -267,7 +308,7 @@ const syncCart = async (userId, payload) => {
       if (!result) {
         result = await db.findOneAndUpdate(
           { _id: new ObjectId(userId) },
-          { $push: { cart_items: item }, $set: { updated_at: Date.now() } },
+          { $push: { cart_items: item }, $set: { updated_at: new Date() } },
           { returnDocument: "after" },
         );
       }
@@ -285,7 +326,7 @@ const syncCart = async (userId, payload) => {
         {
           $set: {
             "cart_items.$.quantity": item.quantity,
-            updated_at: Date.now(),
+            updated_at: new Date(),
           },
         },
         { returnDocument: "after" },
@@ -299,7 +340,7 @@ const syncCart = async (userId, payload) => {
           $pull: {
             cart_items: { id: item.id, color: item.color, size: item.size },
           },
-          $set: { updated_at: Date.now() },
+          $set: { updated_at: new Date() },
         },
         { returnDocument: "after" },
       );
@@ -308,7 +349,7 @@ const syncCart = async (userId, payload) => {
     if (action === "CLEAR") {
       return await db.findOneAndUpdate(
         { _id: new ObjectId(userId) },
-        { $set: { cart_items: [], updated_at: Date.now() } },
+        { $set: { cart_items: [], updated_at: new Date() } },
         { returnDocument: "after" },
       );
     }
@@ -319,13 +360,16 @@ const syncCart = async (userId, payload) => {
 
 export const userModel = {
   createNew,
+  addAddress,
   findByEmail,
   findById,
-  updateProfile,
-  addAddress,
-  setDefaultAddress,
-  updateRefreshToken,
+  getAllUsers,
   updateAddress,
-  deleteAddress,
+  updateProfile,
+  updateRefreshToken,
+  updateUserRole,
+  updateUserStatus,
+  setDefaultAddress,
   syncCart,
+  deleteAddress,
 };

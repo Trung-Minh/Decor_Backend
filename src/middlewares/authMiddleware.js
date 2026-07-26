@@ -34,3 +34,15 @@ export const verifyAdmin = (req, res, next) => {
     }
   });
 };
+
+export const verifyStaffOrAdmin = (req, res, next) => {
+  verifyToken(req, res, () => {
+    if (req.user.role === "admin" || req.user.role === "staff") {
+      next();
+    } else {
+      return res
+        .status(403)
+        .json({ message: "Bạn không có quyền thực hiện hành động này!" });
+    }
+  });
+};

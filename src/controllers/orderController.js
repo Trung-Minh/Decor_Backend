@@ -504,11 +504,9 @@ const ghnWebhook = async (req, res) => {
 
     switch (ghnStatus) {
       case "ready_to_pick":
-      case "picking":
         systemStatus = "processing";
         shipmentStatus = "preparing";
         break;
-      case "picked":
       case "delivering":
         systemStatus = "shipped";
         shipmentStatus = "delivering";
@@ -542,6 +540,107 @@ const ghnWebhook = async (req, res) => {
   }
 };
 
+// Lấy tất cả đơn hàng (Admin)
+const getAllOrdersAdmin = async (req, res) => {
+  try {
+    const orders = await orderModel.getAllOrders();
+    res.status(200).json(orders);
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// Xem chi tiết 1 đơn hàng (Admin)
+const getOrderByIdAdmin = async (req, res) => {
+  try {
+    const orderId = req.params.id;
+    const order = await orderModel.getOrderById(orderId);
+    if (!order) {
+      return res.status(404).json({ message: "Không tìm thấy đơn hàng!" });
+    }
+    res.status(200).json(order);
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// Cập nhật trạng thái bằng cách GIẢ LẬP GHN WEBHOOK (Admin)
+const updateOrderStatus = async (req, res) => {
+  try {
+    const orderId = req.params.id;
+    const { ghnStatus } = req.body; // Vd: "ready_to_pick", "delivered", "returned"
+
+    if (!ghnStatus) {
+      return res
+        .status(400)
+        .json({ message: "Vui lòng cung cấp mã trạng thái (ghnStatus)" });
+    }
+
+    const orderToUpdate = await orderModel.getOrderById(orderId);
+    if (!orderToUpdate) {
+      return res.status(404).json({ message: "Đơn hàng không tồn tại!" });
+    }
+
+    let systemStatus = "";
+    let shipmentStatus = "";
+    let paymentStatus = null;
+
+    // Giả lập ánh xạ trạng thái như webhook thực tế
+    switch (ghnStatus) {
+      case "ready_to_pick":
+        systemStatus = "processing";
+        shipmentStatus = "preparing";
+        break;
+      case "delivering":
+        systemStatus = "shipped";
+        shipmentStatus = "delivering";
+        break;
+      case "delivered":
+        systemStatus = "delivered";
+        shipmentStatus = "delivered";
+        paymentStatus = "paid";
+        break;
+      case "cancel":
+      case "return":
+      case "returned":
+        systemStatus = "cancelled";
+        shipmentStatus = "preparing";
+        break;
+      default:
+        return res.status(400).json({ message: "Trạng thái không hợp lệ!" });
+    }
+
+    // Nếu chuyển sang trạng thái HỦY, và trước đó chưa bị hủy -> Thực hiện hoàn kho và Voucher
+    if (systemStatus === "cancelled" && orderToUpdate.status !== "cancelled") {
+      for (const item of orderToUpdate.items) {
+        await productModel.increaseStock(item.product_id, item.quantity);
+      }
+      if (orderToUpdate.applied_voucher) {
+        await voucherModel.increaseUsage(orderToUpdate.applied_voucher);
+      }
+      if (orderToUpdate.applied_freeship_voucher) {
+        await voucherModel.increaseUsage(
+          orderToUpdate.applied_freeship_voucher,
+        );
+      }
+    }
+
+    const updatedOrder = await orderModel.updateOrderStatusById(
+      orderId,
+      systemStatus,
+      shipmentStatus,
+      paymentStatus,
+    );
+
+    return res.status(200).json({
+      message: "Cập nhật trạng thái đơn hàng thành công!",
+      order: updatedOrder,
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
 export const orderController = {
   createOrder,
   momoWebhook,
@@ -551,4 +650,7 @@ export const orderController = {
   cancelOrder,
   handleMoMoReturn,
   handleZaloPayReturn,
+  getAllOrdersAdmin,
+  getOrderByIdAdmin,
+  updateOrderStatus,
 };

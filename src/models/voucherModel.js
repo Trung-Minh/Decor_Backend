@@ -1,4 +1,7 @@
 import Joi from "joi";
+
+import { ObjectId } from "mongodb";
+
 import { GET_DB } from "../config/mongodb.js";
 import { COLLECTIONS } from "../utils/constants.js";
 
@@ -52,7 +55,7 @@ const decreaseUsage = async (code) => {
         { code: code.trim().toUpperCase() },
         {
           $inc: { usage_limit: -1 },
-          $set: { updated_at: Date.now() },
+          $set: { updated_at: new Date() },
         },
         { returnDocument: "after" },
       );
@@ -89,8 +92,52 @@ const increaseUsage = async (code) => {
         { code: code.trim().toUpperCase() },
         {
           $inc: { usage_limit: 1 },
-          $set: { updated_at: Date.now() },
+          $set: { updated_at: new Date() },
         },
+        { returnDocument: "after" },
+      );
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
+const getAllVouchers = async () => {
+  try {
+    return await GET_DB()
+      .collection(COLLECTIONS.VOUCHERS)
+      .find({ is_deleted: false })
+      .sort({ created_at: -1 })
+      .toArray();
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
+const updateVoucher = async (id, data) => {
+  try {
+    // Không cho phép update trực tiếp _id hoặc is_deleted
+    delete data._id;
+    delete data.is_deleted;
+
+    return await GET_DB()
+      .collection(COLLECTIONS.VOUCHERS)
+      .findOneAndUpdate(
+        { _id: new ObjectId(id), is_deleted: false },
+        { $set: { ...data, updated_at: new Date() } },
+        { returnDocument: "after" },
+      );
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
+const deleteVoucher = async (id) => {
+  try {
+    return await GET_DB()
+      .collection(COLLECTIONS.VOUCHERS)
+      .findOneAndUpdate(
+        { _id: new ObjectId(id), is_deleted: false },
+        { $set: { is_deleted: true, updated_at: new Date() } },
         { returnDocument: "after" },
       );
   } catch (error) {
@@ -104,4 +151,7 @@ export const voucherModel = {
   decreaseUsage,
   getAvailableVouchers,
   increaseUsage,
+  getAllVouchers,
+  updateVoucher,
+  deleteVoucher,
 };

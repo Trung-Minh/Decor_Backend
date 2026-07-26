@@ -56,7 +56,7 @@ const updateCategory = async (id, data) => {
     const updateDoc = {
       $set: {
         ...data,
-        updated_at: Date.now(),
+        updated_at: new Date(),
       },
     };
     return await GET_DB()
@@ -77,7 +77,7 @@ const softDelete = async (id) => {
       .collection(COLLECTIONS.CATEGORIES)
       .findOneAndUpdate(
         { _id: new ObjectId(id) },
-        { $set: { is_deleted: true, updated_at: Date.now() } },
+        { $set: { is_deleted: true, updated_at: new Date() } },
         { returnDocument: "after" },
       );
   } catch (error) {

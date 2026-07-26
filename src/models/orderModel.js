@@ -214,14 +214,59 @@ const deleteOrder = async (orderId) => {
   }
 };
 
+// Hàm lấy toàn bộ đơn hàng cho Admin
+const getAllOrders = async () => {
+  try {
+    return await GET_DB()
+      .collection(COLLECTIONS.ORDERS)
+      .find({})
+      .sort({ created_at: -1 })
+      .toArray();
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
+// Hàm cập nhật trạng thái qua ID
+const updateOrderStatusById = async (
+  orderId,
+  systemStatus,
+  shipmentStatus,
+  paymentStatus = null,
+) => {
+  try {
+    const updateFields = {
+      status: systemStatus,
+      "shipment.status": shipmentStatus,
+      updated_at: new Date(),
+    };
+
+    if (paymentStatus) {
+      updateFields["payment.status"] = paymentStatus;
+    }
+
+    return await GET_DB()
+      .collection(COLLECTIONS.ORDERS)
+      .findOneAndUpdate(
+        { _id: new ObjectId(orderId) },
+        { $set: updateFields },
+        { returnDocument: "after" },
+      );
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
 export const orderModel = {
   createNew,
-  updatePaymentStatus,
   getOrdersByUserId,
-  cancelOrder,
-  updateShipmentStatus,
-  checkUserPurchasedProduct,
   getOrderById,
+  getAllOrders,
+  updatePaymentStatus,
+  updateShipmentStatus,
   updateTrackingNumber,
+  updateOrderStatusById,
+  checkUserPurchasedProduct,
+  cancelOrder,
   deleteOrder,
 };

@@ -51,7 +51,7 @@ const getAllPromotions = async () => {
 const updatePromotion = async (id, updateData) => {
   try {
     const updateDoc = {
-      $set: { ...updateData, updated_at: Date.now() },
+      $set: { ...updateData, updated_at: new Date() },
     };
     const result = await GET_DB()
       .collection(COLLECTIONS.PROMOTIONS)
@@ -70,7 +70,7 @@ const deletePromotion = async (id) => {
       .collection(COLLECTIONS.PROMOTIONS)
       .updateOne(
         { _id: toObjectId(id), is_deleted: false },
-        { $set: { is_deleted: true, updated_at: Date.now() } },
+        { $set: { is_deleted: true, updated_at: new Date() } },
       );
   } catch (error) {
     throw new Error(error);
