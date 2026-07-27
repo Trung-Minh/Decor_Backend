@@ -99,8 +99,15 @@ const createNew = async (data) => {
 
 const getAllProducts = async (filters = {}) => {
   try {
-    const matchStage = { is_deleted: false };
+    const matchStage = {};
     const now = new Date();
+
+    if (filters.status === "deleted") {
+      matchStage.is_deleted = true;
+    } else if (filters.status === "all") {
+    } else {
+      matchStage.is_deleted = false;
+    }
 
     // Dynamic filters
     if (filters.category_id)
@@ -496,6 +503,19 @@ const softDeleteProduct = async (id) => {
   }
 };
 
+const restoreProduct = async (id) => {
+  try {
+    return await GET_DB()
+      .collection(COLLECTIONS.PRODUCTS)
+      .updateOne(
+        { _id: toObjectId(id), is_deleted: true },
+        { $set: { is_deleted: false, updated_at: new Date() } },
+      );
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
 export const productModel = {
   createNew,
   getAllProducts,
@@ -504,4 +524,5 @@ export const productModel = {
   softDeleteProduct,
   decreaseStock,
   increaseStock,
+  restoreProduct,
 };

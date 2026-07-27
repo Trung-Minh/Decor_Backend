@@ -1,4 +1,3 @@
-// server/src/routes/productRoute.js
 import express from "express";
 import { productController } from "../controllers/productController.js";
 import {
@@ -16,5 +15,6 @@ router.use(verifyToken, verifyStaffOrAdmin);
 router.post("/", productController.createProduct);
 router.put("/:id", productController.updateProductDetails);
 router.delete("/:id", productController.deleteProduct);
+router.put("/:id/restore", productController.restoreProduct);
 
 export const productRoute = router;
