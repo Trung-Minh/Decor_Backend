@@ -14,12 +14,12 @@ const objectIdValidator = (value, helpers) => {
 // Định nghĩa schema bám sát LDM
 const PRODUCT_COLLECTION_SCHEMA = Joi.object({
   name: Joi.string().required().min(3).max(200),
+  overview: Joi.string().allow("").default(""),
   description: Joi.string().required(),
   price: Joi.number().required().min(0),
   stock_quantity: Joi.number().integer().min(0).required(),
   weight: Joi.number().min(0).required(),
 
-  // Nhúng Object Category & Brand để tránh lookup
   category: Joi.object({
     _id: Joi.string().custom(objectIdValidator).required(),
     name: Joi.string().required(),
@@ -30,7 +30,6 @@ const PRODUCT_COLLECTION_SCHEMA = Joi.object({
     name: Joi.string().allow(null, ""),
   }).optional(),
 
-  // Mảng nhúng (Embedded Arrays)
   images: Joi.array()
     .items(
       Joi.object({
@@ -136,25 +135,67 @@ const getAllProducts = async (filters = {}) => {
           as: "promotions_data",
         },
       },
-      // LỌC KHUYẾN MÃI CÒN HẠN
+      // 🛠️ 1. LỌC KHUYẾN MÃI CÒN HẠN VÀ TÍNH MỨC GIẢM THỰC TẾ (ĐỒNG)
       {
         $addFields: {
           valid_promotions: {
-            $filter: {
-              input: "$promotions_data",
-              as: "promo",
-              cond: {
-                $and: [
-                  { $eq: ["$$promo.is_deleted", false] },
-                  { $lte: ["$$promo.start_date", now] },
-                  { $gte: ["$$promo.end_date", now] },
-                ],
+            $map: {
+              input: {
+                $filter: {
+                  input: "$promotions_data",
+                  as: "promo",
+                  cond: {
+                    $and: [
+                      { $eq: ["$$promo.is_deleted", false] },
+                      { $lte: ["$$promo.start_date", now] },
+                      { $gte: ["$$promo.end_date", now] },
+                      // 🛠️ Dùng $ifNull để tránh lỗi với các mã cũ bị thiếu trường applicable_category_id
+                      {
+                        $or: [
+                          {
+                            $eq: [
+                              {
+                                $ifNull: [
+                                  "$$promo.applicable_category_id",
+                                  null,
+                                ],
+                              },
+                              null,
+                            ],
+                          },
+                          {
+                            $eq: [
+                              "$$promo.applicable_category_id",
+                              "$category._id",
+                            ],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              },
+              as: "p",
+              in: {
+                promo: "$$p",
+                discount_amount: {
+                  $cond: {
+                    if: { $eq: ["$$p.discount_type", "percent"] },
+                    then: {
+                      $multiply: [
+                        "$price",
+                        { $divide: ["$$p.discount_value", 100] },
+                      ],
+                    },
+                    else: "$$p.discount_value",
+                  },
+                },
               },
             },
           },
         },
       },
-      // TÍNH TOÁN GIÁ & % GIẢM GIÁ
+      // 🛠️ 2. SẮP XẾP MÃ NÀO GIẢM NHIỀU TIỀN NHẤT LÊN ĐẦU
       {
         $addFields: {
           reviewCount: { $size: "$product_reviews" },
@@ -165,9 +206,26 @@ const getAllProducts = async (filters = {}) => {
               else: 5,
             },
           },
-          active_promo: { $arrayElemAt: ["$valid_promotions", 0] },
+          sorted_promos: {
+            $sortArray: {
+              input: "$valid_promotions",
+              sortBy: { discount_amount: -1 },
+            },
+          },
         },
       },
+      // 🛠️ 3. LẤY MÃ ĐỨNG ĐẦU (MÃ GIẢM TỐI ĐA)
+      {
+        $addFields: {
+          best_promo_item: { $arrayElemAt: ["$sorted_promos", 0] },
+        },
+      },
+      {
+        $addFields: {
+          active_promo: "$best_promo_item.promo",
+        },
+      },
+      // TÍNH TOÁN GIÁ BÁN & % GIẢM GIÁ DỰA TRÊN ACTIVE_PROMO
       {
         $addFields: {
           originalPrice: "$price",
@@ -249,6 +307,8 @@ const getAllProducts = async (filters = {}) => {
           product_reviews: 0,
           promotions_data: 0,
           valid_promotions: 0,
+          sorted_promos: 0,
+          best_promo_item: 0, // Dọn bước trung gian
           active_promo: 0,
         },
       },
@@ -295,25 +355,66 @@ const getProductById = async (id) => {
           as: "promotions_data",
         },
       },
-      // LỌC KHUYẾN MÃI CÒN HẠN
+      // 🛠️ 1. LỌC KHUYẾN MÃI CÒN HẠN VÀ TÍNH MỨC GIẢM THỰC TẾ (ĐỒNG)
       {
         $addFields: {
           valid_promotions: {
-            $filter: {
-              input: "$promotions_data",
-              as: "promo",
-              cond: {
-                $and: [
-                  { $eq: ["$$promo.is_deleted", false] },
-                  { $lte: ["$$promo.start_date", now] },
-                  { $gte: ["$$promo.end_date", now] },
-                ],
+            $map: {
+              input: {
+                $filter: {
+                  input: "$promotions_data",
+                  as: "promo",
+                  cond: {
+                    $and: [
+                      { $eq: ["$$promo.is_deleted", false] },
+                      { $lte: ["$$promo.start_date", now] },
+                      { $gte: ["$$promo.end_date", now] },
+                      {
+                        $or: [
+                          {
+                            $eq: [
+                              {
+                                $ifNull: [
+                                  "$$promo.applicable_category_id",
+                                  null,
+                                ],
+                              },
+                              null,
+                            ],
+                          },
+                          {
+                            $eq: [
+                              "$$promo.applicable_category_id",
+                              "$category._id",
+                            ],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                },
+              },
+              as: "p",
+              in: {
+                promo: "$$p",
+                discount_amount: {
+                  $cond: {
+                    if: { $eq: ["$$p.discount_type", "percent"] },
+                    then: {
+                      $multiply: [
+                        "$price",
+                        { $divide: ["$$p.discount_value", 100] },
+                      ],
+                    },
+                    else: "$$p.discount_value",
+                  },
+                },
               },
             },
           },
         },
       },
-      // TÍNH TOÁN RATING, REVIEW COUNT & ACTIVE PROMO
+      // 🛠️ 2. SẮP XẾP MÃ NÀO GIẢM NHIỀU TIỀN NHẤT LÊN ĐẦU
       {
         $addFields: {
           reviewCount: { $size: "$product_reviews" },
@@ -324,7 +425,23 @@ const getProductById = async (id) => {
               else: 5,
             },
           },
-          active_promo: { $arrayElemAt: ["$valid_promotions", 0] },
+          sorted_promos: {
+            $sortArray: {
+              input: "$valid_promotions",
+              sortBy: { discount_amount: -1 },
+            },
+          },
+        },
+      },
+      // 🛠️ 3. LẤY MÃ ĐỨNG ĐẦU (MÃ GIẢM TỐI ĐA)
+      {
+        $addFields: {
+          best_promo_item: { $arrayElemAt: ["$sorted_promos", 0] },
+        },
+      },
+      {
+        $addFields: {
+          active_promo: "$best_promo_item.promo",
         },
       },
       // TÍNH GIÁ THỰC TẾ & % GIẢM GIÁ
@@ -409,6 +526,8 @@ const getProductById = async (id) => {
           product_reviews: 0,
           promotions_data: 0,
           valid_promotions: 0,
+          sorted_promos: 0,
+          best_promo_item: 0,
           active_promo: 0,
         },
       },
@@ -419,7 +538,6 @@ const getProductById = async (id) => {
       .aggregate(pipeline)
       .toArray();
 
-    // aggregate trả về mảng, lấy phần tử đầu tiên
     return result[0] || null;
   } catch (error) {
     throw new Error(error);

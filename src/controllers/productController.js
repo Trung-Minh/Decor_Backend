@@ -1,4 +1,3 @@
-// server/src/controllers/productController.js
 import { productModel } from "../models/productModel.js";
 
 const createProduct = async (req, res) => {
@@ -20,6 +19,7 @@ const getProducts = async (req, res) => {
       search: req.query.search,
       limit: req.query.limit,
       exclude: req.query.exclude,
+      status: req.query.status,
     };
     const products = await productModel.getAllProducts(filters);
     res.status(200).json(products);
