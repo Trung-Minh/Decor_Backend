@@ -490,7 +490,6 @@ const ghnWebhook = async (req, res) => {
   try {
     const payload = req.body;
 
-    // GHN sẽ gửi về mã vận đơn (OrderCode) và trạng thái hiện tại (Status)
     const trackingNumber = payload.OrderCode;
     const ghnStatus = payload.Status;
 
@@ -520,19 +519,42 @@ const ghnWebhook = async (req, res) => {
       case "return":
       case "returned":
         systemStatus = "cancelled";
-        shipmentStatus = "preparing";
+        shipmentStatus = "returned";
         break;
       default:
         return res.status(200).json({ message: "Status ignored" });
     }
 
-    await orderModel.updateShipmentStatus(
-      trackingNumber,
-      systemStatus,
-      shipmentStatus,
-    );
+    const orderToUpdate =
+      await orderModel.getOrderByTrackingNumber(trackingNumber);
 
-    // GHN yêu cầu HTTP 200 để xác nhận đã nhận thành công, nếu không họ sẽ gửi lại liên tục
+    if (orderToUpdate) {
+      if (
+        systemStatus === "cancelled" &&
+        orderToUpdate.status !== "cancelled"
+      ) {
+        for (const item of orderToUpdate.items) {
+          await productModel.increaseStock(item.product_id, item.quantity);
+        }
+        if (orderToUpdate.applied_voucher) {
+          await voucherModel.increaseUsage(orderToUpdate.applied_voucher);
+        }
+        if (orderToUpdate.applied_freeship_voucher) {
+          await voucherModel.increaseUsage(
+            orderToUpdate.applied_freeship_voucher,
+          );
+        }
+      }
+
+      // 🛠️ CẬP NHẬT TRẠNG THÁI MỚI VÀO DATABASE
+      await orderModel.updateShipmentStatus(
+        trackingNumber,
+        systemStatus,
+        shipmentStatus,
+        paymentStatus,
+      );
+    }
+
     return res.status(200).json({ code: 200, message: "Success" });
   } catch (error) {
     console.error("Lỗi GHN Webhook:", error);

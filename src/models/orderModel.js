@@ -51,7 +51,7 @@ const ORDER_SCHEMA = Joi.object({
 
   shipment: Joi.object({
     status: Joi.string()
-      .valid("preparing", "delivering", "delivered")
+      .valid("preparing", "delivering", "delivered", "returned", "cancelled")
       .default("preparing"),
     tracking_number: Joi.string().allow(null, "").default(null),
   }).default(),
@@ -257,6 +257,16 @@ const updateOrderStatusById = async (
   }
 };
 
+const getOrderByTrackingNumber = async (trackingNumber) => {
+  try {
+    return await GET_DB()
+      .collection(COLLECTIONS.ORDERS)
+      .findOne({ "shipment.tracking_number": trackingNumber });
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
 export const orderModel = {
   createNew,
   getOrdersByUserId,
@@ -269,4 +279,5 @@ export const orderModel = {
   checkUserPurchasedProduct,
   cancelOrder,
   deleteOrder,
+  getOrderByTrackingNumber,
 };

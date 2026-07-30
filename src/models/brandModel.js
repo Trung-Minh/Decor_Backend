@@ -27,8 +27,21 @@ const getAll = async () => {
   try {
     return await GET_DB()
       .collection(COLLECTIONS.BRANDS)
-      .find({ is_deleted: false })
-      .sort({ created_at: -1 })
+      .aggregate([
+        {
+          $lookup: {
+            from: COLLECTIONS.PRODUCTS,
+            localField: "_id",
+            foreignField: "brand._id",
+            as: "products",
+          },
+        },
+        {
+          $addFields: { itemCount: { $size: "$products" } },
+        },
+        { $project: { products: 0 } },
+        { $sort: { created_at: -1 } },
+      ])
       .toArray();
   } catch (error) {
     throw new Error(error);
@@ -37,6 +50,8 @@ const getAll = async () => {
 
 const updateBrand = async (id, data) => {
   try {
+    delete data._id;
+
     const updateDoc = {
       $set: {
         ...data,
@@ -45,11 +60,9 @@ const updateBrand = async (id, data) => {
     };
     return await GET_DB()
       .collection(COLLECTIONS.BRANDS)
-      .findOneAndUpdate(
-        { _id: new ObjectId(id), is_deleted: false },
-        updateDoc,
-        { returnDocument: "after" },
-      );
+      .findOneAndUpdate({ _id: new ObjectId(id) }, updateDoc, {
+        returnDocument: "after",
+      });
   } catch (error) {
     throw new Error(error);
   }

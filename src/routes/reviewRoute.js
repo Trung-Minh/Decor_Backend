@@ -12,6 +12,7 @@ router.get("/:productId", reviewController.getProductReviews);
 router.use(verifyToken, verifyStaffOrAdmin);
 
 router.post("/", reviewController.createReview);
+router.put("/admin/:id/reply", reviewController.replyToReviewAdmin);
 router.get("/admin/all", reviewController.getAllReviewsAdmin);
 router.delete("/admin/:id", reviewController.deleteReviewAdmin);
 

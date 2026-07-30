@@ -51,7 +51,7 @@ const createZaloPayPayment = async (orderId, amount, orderInfo) => {
   const items = JSON.stringify([{}]);
   const transID = Math.floor(Math.random() * 1000000);
   const app_trans_id = `${new Date().toISOString().slice(2, 10).replace(/-/g, "")}_${transID}`;
-  const app_time = new Date();
+  const app_time = Date.now();
 
   const app_user = "KaThoDe_Store";
 

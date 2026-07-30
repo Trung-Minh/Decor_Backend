@@ -105,7 +105,7 @@ const getAllVouchers = async () => {
   try {
     return await GET_DB()
       .collection(COLLECTIONS.VOUCHERS)
-      .find({ is_deleted: false })
+      .find({})
       .sort({ created_at: -1 })
       .toArray();
   } catch (error) {

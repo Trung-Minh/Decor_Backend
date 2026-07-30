@@ -181,6 +181,28 @@ const deleteReview = async (reviewId) => {
   }
 };
 
+const replyToReview = async (reviewId, replyComment) => {
+  try {
+    const updateDoc = {
+      $set: {
+        shop_reply: {
+          comment: replyComment,
+          replied_at: new Date(),
+        },
+        updated_at: new Date(),
+      },
+    };
+
+    return await GET_DB()
+      .collection(COLLECTIONS.REVIEWS)
+      .findOneAndUpdate({ _id: new ObjectId(reviewId) }, updateDoc, {
+        returnDocument: "after",
+      });
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
 export const reviewModel = {
   createNew,
   getAllReviews,
@@ -188,4 +210,5 @@ export const reviewModel = {
   getReviewsByProductId,
   checkUserReviewedProduct,
   deleteReview,
+  replyToReview,
 };

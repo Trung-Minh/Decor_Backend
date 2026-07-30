@@ -59,7 +59,7 @@ const getAllPromotions = async () => {
   try {
     return await GET_DB()
       .collection(COLLECTIONS.PROMOTIONS)
-      .find({ is_deleted: false })
+      .find({})
       .sort({ created_at: -1 })
       .toArray();
   } catch (error) {
@@ -69,6 +69,8 @@ const getAllPromotions = async () => {
 
 const updatePromotion = async (id, updateData) => {
   try {
+    delete updateData._id;
+
     if (updateData.applicable_category_id) {
       updateData.applicable_category_id = toObjectId(
         updateData.applicable_category_id,
@@ -86,7 +88,7 @@ const updatePromotion = async (id, updateData) => {
 
     const result = await GET_DB()
       .collection(COLLECTIONS.PROMOTIONS)
-      .findOneAndUpdate({ _id: toObjectId(id), is_deleted: false }, updateDoc, {
+      .findOneAndUpdate({ _id: toObjectId(id) }, updateDoc, {
         returnDocument: "after",
       });
     return result;
