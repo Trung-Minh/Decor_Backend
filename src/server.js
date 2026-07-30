@@ -10,11 +10,13 @@ import passport from "./config/passport.js";
 
 import { authRoute } from "./routes/authRoute.js";
 import { userRoute } from "./routes/userRoute.js";
+import { brandRoute } from "./routes/brandRoute.js";
 import { orderRoute } from "./routes/orderRoute.js";
 import { reviewRoute } from "./routes/reviewRoute.js";
 import { productRoute } from "./routes/productRoute.js";
 import { voucherRoute } from "./routes/voucherRoute.js";
 import { categoryRoute } from "./routes/categoryRoute.js";
+import { dashboardRoute } from "./routes/dashboardRoute.js";
 import { promotionRoute } from "./routes/promotionRoute.js";
 
 const START_SERVER = () => {
@@ -30,12 +32,14 @@ const START_SERVER = () => {
 
   // Routes
   app.use("/api/v1/auth", authRoute);
-  app.use("/api/v1/products", productRoute);
   app.use("/api/v1/users", userRoute);
-  app.use("/api/v1/categories", categoryRoute);
+  app.use("/api/v1/brands", brandRoute);
   app.use("/api/v1/orders", orderRoute);
-  app.use("/api/v1/vouchers", voucherRoute);
   app.use("/api/v1/reviews", reviewRoute);
+  app.use("/api/v1/products", productRoute);
+  app.use("/api/v1/vouchers", voucherRoute);
+  app.use("/api/v1/categories", categoryRoute);
+  app.use("/api/v1/dashboards", dashboardRoute);
   app.use("/api/v1/promotions", promotionRoute);
 
   // Test route

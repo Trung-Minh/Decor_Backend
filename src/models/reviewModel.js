@@ -124,9 +124,91 @@ const checkUserReviewedProduct = async (userId, productId) => {
   }
 };
 
+// hàm lấy tất cả đánh giá cho Admin/Staff
+const getAllReviews = async () => {
+  try {
+    return await GET_DB()
+      .collection(COLLECTIONS.REVIEWS)
+      .aggregate([
+        { $sort: { created_at: -1 } },
+        // Lấy thông tin người dùng
+        {
+          $lookup: {
+            from: COLLECTIONS.USERS,
+            localField: "user_id",
+            foreignField: "_id",
+            as: "user_info",
+          },
+        },
+        { $unwind: { path: "$user_info", preserveNullAndEmptyArrays: true } },
+        // Lấy thông tin sản phẩm để biết đang đánh giá cái gì
+        {
+          $lookup: {
+            from: COLLECTIONS.PRODUCTS,
+            localField: "product_id",
+            foreignField: "_id",
+            as: "product_info",
+          },
+        },
+        {
+          $unwind: { path: "$product_info", preserveNullAndEmptyArrays: true },
+        },
+        {
+          $project: {
+            // Lọc bớt dữ liệu thừa
+            "user_info.password_hash": 0,
+            "user_info.refresh_token": 0,
+            "user_info.cart_items": 0,
+            "user_info.addresses": 0,
+            "product_info.description": 0,
+          },
+        },
+      ])
+      .toArray();
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
+// Bổ sung hàm xóa đánh giá vi phạm
+const deleteReview = async (reviewId) => {
+  try {
+    return await GET_DB()
+      .collection(COLLECTIONS.REVIEWS)
+      .deleteOne({ _id: new ObjectId(reviewId) });
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
+const replyToReview = async (reviewId, replyComment) => {
+  try {
+    const updateDoc = {
+      $set: {
+        shop_reply: {
+          comment: replyComment,
+          replied_at: new Date(),
+        },
+        updated_at: new Date(),
+      },
+    };
+
+    return await GET_DB()
+      .collection(COLLECTIONS.REVIEWS)
+      .findOneAndUpdate({ _id: new ObjectId(reviewId) }, updateDoc, {
+        returnDocument: "after",
+      });
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
 export const reviewModel = {
   createNew,
-  getReviewsByProductId,
+  getAllReviews,
   getProductRatingStats,
+  getReviewsByProductId,
   checkUserReviewedProduct,
+  deleteReview,
+  replyToReview,
 };

@@ -1,5 +1,6 @@
 // server/src/controllers/userController.js
 import { userModel } from "../models/userModel.js";
+import { orderModel } from "../models/orderModel.js";
 
 const getProfile = async (req, res) => {
   try {
@@ -104,12 +105,146 @@ const syncCart = async (req, res) => {
   }
 };
 
+// Lấy tất cả người dùng
+const getAllUsersAdmin = async (req, res) => {
+  try {
+    const users = await userModel.getAllUsers();
+    res.status(200).json(users);
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// Lấy chi tiết user + lịch sử mua hàng
+const getUserByIdAdmin = async (req, res) => {
+  try {
+    const { id } = req.params;
+
+    // Lấy thông tin user
+    const user = await userModel.findById(id);
+    if (!user) {
+      return res.status(404).json({ message: "Không tìm thấy người dùng!" });
+    }
+
+    // Bảo mật: Xóa các trường không cần thiết
+    delete user.password_hash;
+    delete user.refresh_token;
+
+    // Lấy thêm toàn bộ lịch sử mua hàng của user này
+    const orders = await orderModel.getOrdersByUserId(id);
+
+    // Gộp data trả về
+    res.status(200).json({ ...user, orders });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// Phân quyền
+const updateUserRole = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { role } = req.body;
+    const currentUserId = req.user._id;
+
+    if (!["customer", "staff", "admin"].includes(role)) {
+      return res.status(400).json({ message: "Quyền không hợp lệ!" });
+    }
+
+    // 1. Không tự đổi quyền của chính mình
+    if (id === currentUserId) {
+      return res
+        .status(403)
+        .json({ message: "Bạn không thể tự thay đổi quyền của chính mình!" });
+    }
+
+    // 2. Không được cấp quyền admin cho bất kỳ ai
+    if (role === "admin") {
+      return res.status(403).json({
+        message:
+          "Hệ thống không cho phép cấp quyền Quản trị viên mới từ Dashboard!",
+      });
+    }
+
+    const targetUser = await userModel.findById(id);
+    if (!targetUser) {
+      return res.status(404).json({ message: "Không tìm thấy người dùng!" });
+    }
+
+    // 3. Không được hạ quyền của một Admin khác
+    if (targetUser.role === "admin") {
+      return res.status(403).json({
+        message: "Bạn không thể thay đổi quyền của một Quản trị viên khác!",
+      });
+    }
+
+    const updatedUser = await userModel.updateUserRole(id, role);
+    delete updatedUser.password_hash;
+    res
+      .status(200)
+      .json({ message: "Cập nhật phân quyền thành công!", user: updatedUser });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// Khóa/Mở khóa tài khoản
+const updateUserStatus = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { status } = req.body;
+    const currentUser = req.user;
+
+    if (!["active", "inactive", "banned"].includes(status)) {
+      return res.status(400).json({ message: "Trạng thái không hợp lệ!" });
+    }
+
+    // 1. Không tự khóa hoặc đổi trạng thái của chính mình
+    if (id === currentUser._id) {
+      return res.status(403).json({
+        message: "Bạn không thể tự thay đổi trạng thái của chính mình!",
+      });
+    }
+
+    const targetUser = await userModel.findById(id);
+    if (!targetUser) {
+      return res.status(404).json({ message: "Không tìm thấy người dùng!" });
+    }
+
+    // 2. Không một ai (kể cả Admin) được phép khóa Admin khác
+    if (targetUser.role === "admin") {
+      return res.status(403).json({
+        message: "Không thể vô hiệu hóa hoặc khóa tài khoản của Quản trị viên!",
+      });
+    }
+
+    // 3. Nếu người bấm là Staff, mục tiêu bắt buộc phải là Customer (Không được đụng tới Staff khác)
+    if (currentUser.role === "staff" && targetUser.role !== "customer") {
+      return res.status(403).json({
+        message: "Nhân viên chỉ có quyền thay đổi trạng thái của Khách hàng!",
+      });
+    }
+
+    const updatedUser = await userModel.updateUserStatus(id, status);
+    delete updatedUser.password_hash;
+    res
+      .status(200)
+      .json({ message: "Cập nhật trạng thái thành công!", user: updatedUser });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
 export const userController = {
-  getProfile,
-  updateProfile,
   addAddress,
+  getProfile,
+  getAllUsersAdmin,
+  getUserByIdAdmin,
+  updateProfile,
   updateAddress,
+  updateUserRole,
+  updateUserStatus,
   setDefaultAddress,
-  deleteAddress,
   syncCart,
+  deleteAddress,
 };

@@ -30,7 +30,6 @@ const getAll = async () => {
     return await GET_DB()
       .collection(COLLECTIONS.CATEGORIES)
       .aggregate([
-        { $match: { is_deleted: false } },
         {
           $lookup: {
             from: COLLECTIONS.PRODUCTS,
@@ -53,19 +52,19 @@ const getAll = async () => {
 
 const updateCategory = async (id, data) => {
   try {
+    delete data._id;
+
     const updateDoc = {
       $set: {
         ...data,
-        updated_at: Date.now(),
+        updated_at: new Date(),
       },
     };
     return await GET_DB()
       .collection(COLLECTIONS.CATEGORIES)
-      .findOneAndUpdate(
-        { _id: new ObjectId(id), is_deleted: false },
-        updateDoc,
-        { returnDocument: "after" },
-      );
+      .findOneAndUpdate({ _id: new ObjectId(id) }, updateDoc, {
+        returnDocument: "after",
+      });
   } catch (error) {
     throw new Error(error);
   }
@@ -77,7 +76,7 @@ const softDelete = async (id) => {
       .collection(COLLECTIONS.CATEGORIES)
       .findOneAndUpdate(
         { _id: new ObjectId(id) },
-        { $set: { is_deleted: true, updated_at: Date.now() } },
+        { $set: { is_deleted: true, updated_at: new Date() } },
         { returnDocument: "after" },
       );
   } catch (error) {

@@ -29,7 +29,7 @@ const applyVoucher = async (req, res) => {
       return res.status(404).json({ message: "Mã giảm giá không tồn tại!" });
     }
 
-    const now = Date.now();
+    const now = new Date();
 
     // Kiểm tra ngày bắt đầu
     if (now < new Date(voucher.start_date).getTime()) {
@@ -106,8 +106,53 @@ const getAvailableVouchers = async (req, res) => {
   }
 };
 
+const getAllVouchersAdmin = async (req, res) => {
+  try {
+    const vouchers = await voucherModel.getAllVouchers();
+    res.status(200).json(vouchers);
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+const updateVoucher = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const updatedVoucher = await voucherModel.updateVoucher(id, req.body);
+
+    if (!updatedVoucher) {
+      return res.status(404).json({ message: "Không tìm thấy mã giảm giá!" });
+    }
+
+    res.status(200).json({
+      message: "Cập nhật mã giảm giá thành công!",
+      voucher: updatedVoucher,
+    });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+const deleteVoucher = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const deletedVoucher = await voucherModel.deleteVoucher(id);
+
+    if (!deletedVoucher) {
+      return res.status(404).json({ message: "Không tìm thấy mã giảm giá!" });
+    }
+
+    res.status(200).json({ message: "Đã xóa mã giảm giá thành công!" });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
 export const voucherController = {
-  applyVoucher,
   createVoucher,
   getAvailableVouchers,
+  getAllVouchersAdmin,
+  applyVoucher,
+  updateVoucher,
+  deleteVoucher,
 };

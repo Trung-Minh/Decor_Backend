@@ -33,6 +33,7 @@ const login = async (req, res) => {
       return res
         .status(404)
         .json({ message: "Tài khoản hoặc mật khẩu không chính xác!" });
+
     if (!user.password_hash)
       return res.status(400).json({
         message:
@@ -44,6 +45,18 @@ const login = async (req, res) => {
       return res
         .status(401)
         .json({ message: "Tài khoản hoặc mật khẩu không chính xác!" });
+
+    if (user.status === "banned") {
+      return res.status(403).json({
+        message: "Tài khoản của bạn đã bị khóa! Vui lòng liên hệ hỗ trợ.",
+      });
+    }
+
+    if (!user.password_hash)
+      return res.status(400).json({
+        message:
+          "Tài khoản này được liên kết với Google. Vui lòng đăng nhập bằng Google!",
+      });
 
     const tokens = generateTokens(user);
 
@@ -73,6 +86,7 @@ const login = async (req, res) => {
 
 const generateTokens = (user) => {
   // Access Token: Sống 15 phút, chứa nhiều thông tin để UI hiển thị
+  // Refresh Token: Sống 1 ngày
   const accessToken = jwt.sign(
     {
       _id: user._id,
@@ -82,10 +96,10 @@ const generateTokens = (user) => {
       avatar_url: user.avatar_url,
     },
     process.env.JWT_SECRET,
-    { expiresIn: "15m" },
+    { expiresIn: "100d" },
   );
   const refreshToken = jwt.sign({ _id: user._id }, process.env.JWT_SECRET, {
-    expiresIn: "1d",
+    expiresIn: "100d",
   });
   return { accessToken, refreshToken };
 };
@@ -93,6 +107,11 @@ const generateTokens = (user) => {
 // Google Callback (Sau khi Google xác thực xong, sinh Token và Redirect về Client)
 const googleCallback = async (req, res) => {
   const user = req.user;
+  const clientURL = process.env.CLIENT_URL;
+
+  if (user.status === "banned") {
+    return res.redirect(`${clientURL}/login?error=account_locked`);
+  }
 
   // Tạo 2 Token
   const tokens = generateTokens(user);
@@ -107,7 +126,6 @@ const googleCallback = async (req, res) => {
   };
   const userString = encodeURIComponent(JSON.stringify(userClean));
 
-  const clientURL = process.env.CLIENT_URL || "http://localhost:5173";
   // Redirect mang theo CẢ 2 TOKEN
   res.redirect(
     `${clientURL}/login?accessToken=${tokens.accessToken}&refreshToken=${tokens.refreshToken}&user=${userString}`,
@@ -122,6 +140,14 @@ const refreshToken = async (req, res) => {
 
     // Giải mã Refresh Token
     const decoded = jwt.verify(refreshToken, process.env.JWT_SECRET);
+
+    // Kiểm tra trạng thái tài khoản khi làm mới Token
+    if (user.status === "banned") {
+      return res.status(403).json({
+        message:
+          "Tài khoản của bạn đã bị khóa, không thể gia hạn phiên đăng nhập!",
+      });
+    }
 
     // Tìm user và đối chiếu Token trong DB xem có khớp/bị thu hồi chưa
     const user = await userModel.findById(decoded._id);

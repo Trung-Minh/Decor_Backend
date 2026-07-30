@@ -5,13 +5,23 @@ import { GET_DB } from "../config/mongodb.js";
 import { COLLECTIONS } from "../utils/constants.js";
 import { toObjectId } from "../utils/dbHelpers.js";
 
-// Định nghĩa Schema dựa trên ERD
+const objectIdValidator = (value, helpers) => {
+  if (value && !ObjectId.isValid(value)) return helpers.error("any.invalid");
+  return value;
+};
+
+// Định nghĩa Schema
 const PROMOTION_COLLECTION_SCHEMA = Joi.object({
   code: Joi.string().required().min(3).max(50).uppercase(),
   discount_value: Joi.number().required().min(0),
   discount_type: Joi.string().valid("percent", "fixed").required(),
   start_date: Joi.date().timestamp("javascript").required(),
   end_date: Joi.date().timestamp("javascript").required(),
+
+  applicable_category_id: Joi.string()
+    .custom(objectIdValidator)
+    .allow(null, "")
+    .default(null),
 
   created_at: Joi.date().default(() => new Date()),
   updated_at: Joi.date().default(() => new Date()),
@@ -27,6 +37,15 @@ const validateBeforeCreate = async (data) => {
 const createNew = async (data) => {
   try {
     const validData = await validateBeforeCreate(data);
+
+    if (validData.applicable_category_id) {
+      validData.applicable_category_id = toObjectId(
+        validData.applicable_category_id,
+      );
+    } else {
+      validData.applicable_category_id = null;
+    }
+
     const result = await GET_DB()
       .collection(COLLECTIONS.PROMOTIONS)
       .insertOne(validData);
@@ -40,7 +59,7 @@ const getAllPromotions = async () => {
   try {
     return await GET_DB()
       .collection(COLLECTIONS.PROMOTIONS)
-      .find({ is_deleted: false })
+      .find({})
       .sort({ created_at: -1 })
       .toArray();
   } catch (error) {
@@ -50,12 +69,26 @@ const getAllPromotions = async () => {
 
 const updatePromotion = async (id, updateData) => {
   try {
+    delete updateData._id;
+
+    if (updateData.applicable_category_id) {
+      updateData.applicable_category_id = toObjectId(
+        updateData.applicable_category_id,
+      );
+    } else if (
+      updateData.applicable_category_id === "" ||
+      updateData.applicable_category_id === null
+    ) {
+      updateData.applicable_category_id = null;
+    }
+
     const updateDoc = {
-      $set: { ...updateData, updated_at: Date.now() },
+      $set: { ...updateData, updated_at: new Date() },
     };
+
     const result = await GET_DB()
       .collection(COLLECTIONS.PROMOTIONS)
-      .findOneAndUpdate({ _id: toObjectId(id), is_deleted: false }, updateDoc, {
+      .findOneAndUpdate({ _id: toObjectId(id) }, updateDoc, {
         returnDocument: "after",
       });
     return result;
@@ -70,7 +103,7 @@ const deletePromotion = async (id) => {
       .collection(COLLECTIONS.PROMOTIONS)
       .updateOne(
         { _id: toObjectId(id), is_deleted: false },
-        { $set: { is_deleted: true, updated_at: Date.now() } },
+        { $set: { is_deleted: true, updated_at: new Date() } },
       );
   } catch (error) {
     throw new Error(error);

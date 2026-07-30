@@ -1,4 +1,3 @@
-// server/src/controllers/productController.js
 import { productModel } from "../models/productModel.js";
 
 const createProduct = async (req, res) => {
@@ -20,6 +19,7 @@ const getProducts = async (req, res) => {
       search: req.query.search,
       limit: req.query.limit,
       exclude: req.query.exclude,
+      status: req.query.status,
     };
     const products = await productModel.getAllProducts(filters);
     res.status(200).json(products);
@@ -85,10 +85,27 @@ const deleteProduct = async (req, res) => {
   }
 };
 
+const restoreProduct = async (req, res) => {
+  try {
+    const productId = req.params.id;
+    const result = await productModel.restoreProduct(productId);
+
+    if (result.modifiedCount === 0) {
+      return res
+        .status(404)
+        .json({ message: "Sản phẩm không hợp lệ hoặc chưa bị xóa!" });
+    }
+    res.status(200).json({ message: "Khôi phục sản phẩm thành công." });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
 export const productController = {
   createProduct,
   getProducts,
   getProductDetails,
   updateProductDetails,
   deleteProduct,
+  restoreProduct,
 };
