@@ -1,17 +1,24 @@
+import multer from "multer";
 import express from "express";
-import { reviewController } from "../controllers/reviewController.js";
+
 import {
   verifyToken,
+  optionalToken,
   verifyStaffOrAdmin,
 } from "../middlewares/authMiddleware.js";
+import { reviewController } from "../controllers/reviewController.js";
 
 const router = express.Router();
+const upload = multer({ storage: multer.memoryStorage() });
 
-router.get("/:productId", reviewController.getProductReviews);
+router.get("/:productId", optionalToken, reviewController.getProductReviews);
 
-router.use(verifyToken, verifyStaffOrAdmin);
+router.use(verifyToken);
 
-router.post("/", reviewController.createReview);
+router.post("/", upload.array("images", 5), reviewController.createReview);
+
+router.use(verifyStaffOrAdmin);
+
 router.put("/admin/:id/reply", reviewController.replyToReviewAdmin);
 router.get("/admin/all", reviewController.getAllReviewsAdmin);
 router.delete("/admin/:id", reviewController.deleteReviewAdmin);

@@ -10,7 +10,7 @@ let dbInstance = null;
 const mongoClientInstance = new MongoClient(process.env.MONGODB_URI, {
   serverApi: {
     version: ServerApiVersion.v1,
-    strict: true,
+    strict: false,
     deprecationErrors: true,
   },
 });

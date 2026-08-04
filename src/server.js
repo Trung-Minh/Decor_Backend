@@ -22,7 +22,12 @@ import { promotionRoute } from "./routes/promotionRoute.js";
 const START_SERVER = () => {
   const app = express();
 
-  app.use(cors());
+  app.use(
+    cors({
+      origin: true,
+      credentials: true,
+    }),
+  );
 
   // Middlewares cơ bản
   app.use(express.json());
