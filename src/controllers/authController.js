@@ -96,10 +96,10 @@ const generateTokens = (user) => {
       avatar_url: user.avatar_url,
     },
     process.env.JWT_SECRET,
-    { expiresIn: "100d" },
+    { expiresIn: "15m" },
   );
   const refreshToken = jwt.sign({ _id: user._id }, process.env.JWT_SECRET, {
-    expiresIn: "100d",
+    expiresIn: "1d",
   });
   return { accessToken, refreshToken };
 };

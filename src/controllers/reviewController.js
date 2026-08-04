@@ -1,9 +1,11 @@
+// server/src/controllers/reviewController.js
 import { orderModel } from "../models/orderModel.js";
 import { reviewModel } from "../models/reviewModel.js";
+import { cloudinaryService } from "../services/cloudinaryService.js";
 
 const createReview = async (req, res) => {
   try {
-    const { product_id, order_id, rating, comment, images } = req.body;
+    const { product_id, order_id, rating, comment } = req.body;
     const user_id = req.user._id;
 
     if (!product_id || !rating || !comment) {
@@ -36,13 +38,21 @@ const createReview = async (req, res) => {
       });
     }
 
+    let uploadedImageUrls = [];
+    if (req.files && req.files.length > 0) {
+      for (const file of req.files) {
+        const url = await cloudinaryService.uploadFromBuffer(file.buffer);
+        uploadedImageUrls.push(url);
+      }
+    }
+
     const payload = {
       user_id,
       product_id,
       order_id: order_id || null,
       rating: Number(rating),
       comment,
-      images: images || [],
+      images: uploadedImageUrls,
     };
 
     const createdReview = await reviewModel.createNew(payload);
@@ -59,12 +69,26 @@ const createReview = async (req, res) => {
 const getProductReviews = async (req, res) => {
   try {
     const { productId } = req.params;
+    const userId = req.user?._id;
 
-    // Lấy danh sách đánh giá
+    // Lấy danh sách đánh giá & thống kê
     const reviews = await reviewModel.getReviewsByProductId(productId);
-
-    // Lấy thống kê điểm số trung bình
     const stats = await reviewModel.getProductRatingStats(productId);
+
+    // Kiểm tra xem user hiện tại có quyền viết đánh giá hay không
+    let user_can_review = false;
+    if (userId) {
+      const hasPurchased = await orderModel.checkUserPurchasedProduct(
+        userId,
+        productId,
+      );
+      const hasReviewed = await reviewModel.checkUserReviewedProduct(
+        userId,
+        productId,
+      );
+      // Chỉ cho phép nếu ĐÃ MUA HÀNG và CHƯA ĐÁNH GIÁ
+      user_can_review = Boolean(hasPurchased && !hasReviewed);
+    }
 
     return res.status(200).json({
       reviews,
@@ -72,6 +96,7 @@ const getProductReviews = async (req, res) => {
         average: Number(stats.average_rating.toFixed(1)),
         total: stats.total_reviews,
       },
+      user_can_review,
     });
   } catch (error) {
     res.status(500).json({ message: error.message });

@@ -1,3 +1,4 @@
+// server/src/controllers/productController.js
 import axios from "axios";
 
 import { productModel } from "../models/productModel.js";
@@ -220,11 +221,8 @@ const updateProductDetails = async (req, res) => {
       updateData.promotion_ids = JSON.parse(updateData.promotion_ids);
 
     let imagesChanged = false;
-    if (req.files?.length > 0 || updateData.image_urls) {
-      const formattedImages = await processAndUploadImages(
-        req.files,
-        updateData.image_urls,
-      );
+    if (req.files?.length > 0 || updateData.images_info) {
+      const formattedImages = await processAndUploadImages(req.files, req.body);
       if (formattedImages.length > 0) {
         updateData.images = formattedImages;
         imagesChanged = true;
@@ -232,6 +230,7 @@ const updateProductDetails = async (req, res) => {
     }
 
     delete updateData.image_urls;
+    delete updateData.images_info;
 
     const updatedProduct = await productModel.updateProduct(
       productId,
