@@ -669,12 +669,12 @@ const searchProductsByVector = async (queryVector) => {
           path: "vector",
           queryVector: queryVector,
           numCandidates: 100,
-          limit: 50,
+          limit: 50, // Lấy ra 50 ứng viên gần nhất
         },
       },
       {
         $addFields: {
-          searchScore: { $meta: "vectorSearchScore" },
+          searchScore: { $meta: "vectorSearchScore" }, // MongoDB tự tính điểm giống nhau
         },
       },
       {
@@ -683,8 +683,16 @@ const searchProductsByVector = async (queryVector) => {
           score: { $max: "$searchScore" },
         },
       },
+
+      // BỘ LỌC NGƯỠNG (THRESHOLD)
+      {
+        $match: {
+          score: { $gte: 0.85 },
+        },
+      },
+
       { $sort: { score: -1 } },
-      { $limit: 10 },
+      { $limit: 10 }, // Sau khi lọc ngưỡng, chỉ lấy tối đa 10 cái tốt nhất
       {
         $lookup: {
           from: COLLECTIONS.PRODUCTS || "products",
@@ -700,7 +708,7 @@ const searchProductsByVector = async (queryVector) => {
           newRoot: { $mergeObjects: ["$product", { searchScore: "$score" }] },
         },
       },
-      // 🛠️ LỚP BẢO VỆ 3: Ép kiểu price trong AI Search
+
       {
         $addFields: {
           price: { $toDouble: { $ifNull: ["$price", 0] } },
