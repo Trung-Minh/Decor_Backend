@@ -1,5 +1,10 @@
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
+import nodemailer from "nodemailer";
+
+import { ObjectId } from "mongodb";
+import { GET_DB } from "../config/mongodb.js";
+import { COLLECTIONS } from "../utils/constants.js";
 import { userModel } from "../models/userModel.js";
 
 // Đăng ký thường
@@ -167,9 +172,100 @@ const refreshToken = async (req, res) => {
   }
 };
 
+const forgotPassword = async (req, res) => {
+  try {
+    const { email } = req.body;
+
+    const user = await userModel.findByEmail(email);
+    if (!user) {
+      return res
+        .status(404)
+        .json({ message: "Không tìm thấy tài khoản với Email này!" });
+    }
+
+    if (!user.password_hash) {
+      return res.status(400).json({
+        message: "Tài khoản này đăng nhập bằng Google, không thể đổi mật khẩu!",
+      });
+    }
+
+    // Tạo token sống trong 15 phút
+    const resetToken = jwt.sign(
+      { _id: user._id, email: user.email },
+      process.env.JWT_SECRET,
+      { expiresIn: "15m" },
+    );
+
+    // Cấu hình Nodemailer gửi mail
+    const transporter = nodemailer.createTransport({
+      service: "gmail",
+      auth: {
+        user: process.env.EMAIL_USER,
+        pass: process.env.EMAIL_PASS,
+      },
+    });
+
+    const clientURL = req.get("origin") || process.env.CLIENT_URL;
+    const resetLink = `${clientURL}/reset-password?token=${resetToken}`;
+
+    await transporter.sendMail({
+      from: `"KaThoDe Decor" <${process.env.EMAIL_USER}>`,
+      to: email,
+      subject: "Khôi phục mật khẩu tài khoản KaThoDe",
+      html: `
+        <h3>Xin chào ${user.fullname},</h3>
+        <p>Chúng tôi nhận được yêu cầu khôi phục mật khẩu cho tài khoản của bạn.</p>
+        <p>Vui lòng click vào nút bên dưới để đặt lại mật khẩu (Liên kết này chỉ có hiệu lực trong 15 phút):</p>
+        <a href="${resetLink}" style="display:inline-block; padding:10px 20px; color:#fff; background-color:#f97316; text-decoration:none; border-radius:5px;">Đặt lại mật khẩu</a>
+        <p>Nếu bạn không yêu cầu, vui lòng bỏ qua email này.</p>
+      `,
+    });
+
+    res.status(200).json({ message: "Đã gửi email khôi phục thành công!" });
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+};
+
+// 2. API Đặt lại mật khẩu mới
+const resetPassword = async (req, res) => {
+  try {
+    const { token, newPassword } = req.body;
+
+    if (!token || !newPassword) {
+      return res.status(400).json({ message: "Dữ liệu không hợp lệ!" });
+    }
+
+    // Giải mã token xem còn hạn không
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+
+    // Hash mật khẩu mới
+    const saltRounds = 10;
+    const newPasswordHash = await bcrypt.hash(newPassword, saltRounds);
+
+    await GET_DB()
+      .collection(COLLECTIONS.USERS)
+      .updateOne(
+        { _id: new ObjectId(decoded._id) },
+        { $set: { password_hash: newPasswordHash } },
+      );
+
+    res.status(200).json({ message: "Đặt lại mật khẩu thành công!" });
+  } catch (error) {
+    if (error.name === "TokenExpiredError") {
+      return res
+        .status(403)
+        .json({ message: "Liên kết đã hết hạn, vui lòng gửi lại yêu cầu!" });
+    }
+    res.status(500).json({ message: "Token không hợp lệ hoặc lỗi server!" });
+  }
+};
+
 export const authController = {
   register,
   login,
   googleCallback,
   refreshToken,
+  forgotPassword,
+  resetPassword,
 };
