@@ -22,12 +22,13 @@ import { promotionRoute } from "./routes/promotionRoute.js";
 const START_SERVER = () => {
   const app = express();
 
-  app.use(
-    cors({
-      origin: true,
-      credentials: true,
-    }),
-  );
+  const corsOptions = {
+    origin: [process.env.CLIENT_URL, "http://localhost:5173"],
+    methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
+    credentials: true,
+  };
+
+  app.use(cors(corsOptions));
 
   // Middlewares cơ bản
   app.use(express.json());

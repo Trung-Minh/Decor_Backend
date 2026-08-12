@@ -4,7 +4,7 @@ import passport from "../config/passport.js";
 
 const router = express.Router();
 
-const frontendURL = process.env.CLIENT_URL;
+const frontendURL = process.env.CLIENT_URL || "http://localhost:5173";
 
 router.post("/register", authController.register);
 router.post("/login", authController.login);

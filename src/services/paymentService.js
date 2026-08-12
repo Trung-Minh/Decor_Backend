@@ -11,8 +11,15 @@ const createMoMoPayment = async (orderId, amount, orderInfo) => {
   const accessKey = process.env.MOMO_ACCESS_KEY;
   const secretKey = process.env.MOMO_SECRET_KEY;
   const apiUrl = process.env.MOMO_API_URL;
-  const redirectUrl = `${process.env.CLIENT_URL}/profile`;
-  const ipnUrl = `${process.env.SERVER_URL}/api/v1/orders/webhook/momo`;
+
+  const clientUrl = process.env.CLIENT_URL || "http://localhost:5173";
+  const serverUrl =
+    process.env.SERVER_URL ||
+    process.env.API_BASE_URL ||
+    "http://localhost:5000/api/v1";
+
+  const redirectUrl = `${clientUrl}/profile`;
+  const ipnUrl = `${serverUrl.replace(/\/api\/v1$/, "")}/api/v1/orders/webhook/momo`;
 
   const requestId = orderId;
   const requestType = "captureWallet";
@@ -45,9 +52,16 @@ const createZaloPayPayment = async (orderId, amount, orderInfo) => {
   const key1 = process.env.ZALOPAY_KEY1;
   const apiUrl = process.env.ZALOPAY_API_URL;
 
+  const clientUrl = process.env.CLIENT_URL || "http://localhost:5173";
+  const serverUrl =
+    process.env.SERVER_URL ||
+    process.env.API_BASE_URL ||
+    "http://localhost:5000/api/v1";
+
   const embed_data = JSON.stringify({
-    redirecturl: `${process.env.CLIENT_URL}/profile?partnerCode=ZALOPAY&orderId=${orderId}`,
+    redirecturl: `${clientUrl}/profile?partnerCode=ZALOPAY&orderId=${orderId}`,
   });
+
   const items = JSON.stringify([{}]);
   const transID = Math.floor(Math.random() * 1000000);
   const app_trans_id = `${new Date().toISOString().slice(2, 10).replace(/-/g, "")}_${transID}`;
@@ -64,26 +78,18 @@ const createZaloPayPayment = async (orderId, amount, orderInfo) => {
     app_time,
     amount,
     app_trans_id,
-    embed_data,
-    item: items,
-    description: orderInfo,
     bank_code: "",
+    item: items,
+    embed_data,
+    description: orderInfo,
     mac,
   };
 
   const response = await axios.post(apiUrl, requestBody);
-
-  if (response.data.return_code !== 1) {
-    throw new Error(
-      `Lỗi ZaloPay: ${response.data.sub_return_message || response.data.return_message}`,
-    );
-  }
-
   return response.data.order_url;
 };
 
 export const paymentService = {
   createMoMoPayment,
   createZaloPayPayment,
-  createHmacSha256,
 };
