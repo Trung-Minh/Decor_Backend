@@ -57,12 +57,6 @@ const login = async (req, res) => {
       });
     }
 
-    if (!user.password_hash)
-      return res.status(400).json({
-        message:
-          "Tài khoản này được liên kết với Google. Vui lòng đăng nhập bằng Google!",
-      });
-
     const tokens = generateTokens(user);
 
     await userModel.updateRefreshToken(user._id, tokens.refreshToken);
@@ -109,10 +103,12 @@ const generateTokens = (user) => {
   return { accessToken, refreshToken };
 };
 
-// Google Callback (Sau khi Google xác thực xong, sinh Token và Redirect về Client)
+// Google Callback
 const googleCallback = async (req, res) => {
   const user = req.user;
-  const clientURL = process.env.CLIENT_URL;
+
+  // 🛠️ GIẢI PHÁP LOCAL/DEPLOY: Luôn lấy từ env, nếu quên cấu hình thì tự động fallback về localhost
+  const clientURL = process.env.CLIENT_URL || "http://localhost:5173";
 
   if (user.status === "banned") {
     return res.redirect(`${clientURL}/login?error=account_locked`);
@@ -146,20 +142,21 @@ const refreshToken = async (req, res) => {
     // Giải mã Refresh Token
     const decoded = jwt.verify(refreshToken, process.env.JWT_SECRET);
 
+    // 🛠️ FIX BUG SẬP SERVER: Phải tìm user trong Database trước rồi mới kiểm tra status
+    const user = await userModel.findById(decoded._id);
+
+    if (!user || user.refresh_token !== refreshToken) {
+      return res
+        .status(403)
+        .json({ message: "Refresh Token không hợp lệ hoặc đã bị thu hồi!" });
+    }
+
     // Kiểm tra trạng thái tài khoản khi làm mới Token
     if (user.status === "banned") {
       return res.status(403).json({
         message:
           "Tài khoản của bạn đã bị khóa, không thể gia hạn phiên đăng nhập!",
       });
-    }
-
-    // Tìm user và đối chiếu Token trong DB xem có khớp/bị thu hồi chưa
-    const user = await userModel.findById(decoded._id);
-    if (!user || user.refresh_token !== refreshToken) {
-      return res
-        .status(403)
-        .json({ message: "Refresh Token không hợp lệ hoặc đã bị thu hồi!" });
     }
 
     // Cấp phát lại cặp Token mới
@@ -205,7 +202,8 @@ const forgotPassword = async (req, res) => {
       },
     });
 
-    const clientURL = req.get("origin") || process.env.CLIENT_URL;
+    // 🛠️ GIẢI PHÁP LOCAL/DEPLOY:
+    const clientURL = process.env.CLIENT_URL || "http://localhost:5173";
     const resetLink = `${clientURL}/reset-password?token=${resetToken}`;
 
     await transporter.sendMail({
