@@ -6,6 +6,7 @@
   "scripts": {
     "lint": "eslint src --ext js --report-unused-disable-directives --max-warnings 0",
     "production": "cross-env BUILD_MODE=production node ./src/server.js",
+    "start": "node ./src/server.js",
     "dev": "cross-env BUILD_MODE=dev nodemon ./src/server.js"
   },
   "keywords": [],
