@@ -687,7 +687,7 @@ const searchProductsByVector = async (queryVector) => {
       // BỘ LỌC NGƯỠNG (THRESHOLD)
       {
         $match: {
-          score: { $gte: 0.85 },
+          score: { $gte: 0.8 },
         },
       },
 

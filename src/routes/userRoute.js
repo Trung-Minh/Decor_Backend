@@ -1,5 +1,6 @@
 // server/src/routes/userRoute.js
 import express from "express";
+import multer from "multer";
 
 import {
   verifyToken,
@@ -13,6 +14,8 @@ import { validateBody } from "../middlewares/validationMiddleware.js";
 
 const router = express.Router();
 
+const upload = multer({ storage: multer.memoryStorage() });
+
 router.use(verifyToken);
 
 // ----------------------------------------------------
@@ -20,8 +23,14 @@ router.use(verifyToken);
 // ----------------------------------------------------
 router.put("/cart", userController.syncCart);
 router.get("/profile", userController.getProfile);
+router.post("/contact", userController.sendContactEmail);
 
-router.put("/profile", verifyActiveCustomer, userController.updateProfile);
+router.put(
+  "/profile",
+  verifyActiveCustomer,
+  upload.single("avatar_file"),
+  userController.updateProfile,
+);
 router.post(
   "/profile/addresses",
   verifyActiveCustomer,
