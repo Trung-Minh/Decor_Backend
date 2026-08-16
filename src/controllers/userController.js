@@ -1,6 +1,9 @@
 // server/src/controllers/userController.js
 import { userModel } from "../models/userModel.js";
 import { orderModel } from "../models/orderModel.js";
+import { cloudinaryService } from "../services/cloudinaryService.js";
+
+import nodemailer from "nodemailer";
 
 const getProfile = async (req, res) => {
   try {
@@ -8,7 +11,7 @@ const getProfile = async (req, res) => {
     if (!user)
       return res.status(404).json({ message: "Không tìm thấy người dùng." });
 
-    delete user.password_hash; // Bảo mật: không trả về password
+    delete user.password_hash;
     res.status(200).json(user);
   } catch (error) {
     res.status(500).json({ message: error.message });
@@ -17,7 +20,16 @@ const getProfile = async (req, res) => {
 
 const updateProfile = async (req, res) => {
   try {
-    const { fullname, phone, avatar_url } = req.body;
+    const { fullname, phone } = req.body;
+    let avatar_url = req.body.avatar_url;
+
+    if (req.file) {
+      avatar_url = await cloudinaryService.uploadFromBuffer(
+        req.file.buffer,
+        "kathode_avatars",
+      );
+    }
+
     const updatedUser = await userModel.updateProfile(req.user._id, {
       fullname,
       phone,
@@ -235,6 +247,49 @@ const updateUserStatus = async (req, res) => {
   }
 };
 
+const sendContactEmail = async (req, res) => {
+  try {
+    const { name, phone, email, message } = req.body;
+
+    if (!name || !phone || !email || !message) {
+      return res
+        .status(400)
+        .json({ message: "Vui lòng cung cấp đầy đủ thông tin!" });
+    }
+
+    // Cấu hình Nodemailer gửi mail (Giống hệt forgotPassword)
+    const transporter = nodemailer.createTransport({
+      service: "gmail",
+      auth: {
+        user: process.env.EMAIL_USER,
+        pass: process.env.EMAIL_PASS,
+      },
+    });
+
+    await transporter.sendMail({
+      from: `"KaThoDe Decor" <${process.env.EMAIL_USER}>`,
+      to: `${process.env.EMAIL_USER}`,
+      replyTo: email,
+      subject: `[KaThoDe] Yêu cầu hỗ trợ từ khách hàng: ${name}`,
+      html: `
+        <h3>Xin chào, bạn có một yêu cầu hỗ trợ mới từ Website</h3>
+        <p><strong>Khách hàng:</strong> ${name}</p>
+        <p><strong>Số điện thoại:</strong> ${phone}</p>
+        <p><strong>Email:</strong> ${email}</p>
+        <p><strong>Nội dung chi tiết:</strong></p>
+        <div style="background-color: #f5f5f5; padding: 15px; border-left: 4px solid #f97316; border-radius: 5px;">
+          ${message.replace(/\n/g, "<br>")}
+        </div>
+      `,
+    });
+
+    res.status(200).json({ message: "Đã gửi tin nhắn liên hệ thành công!" });
+  } catch (error) {
+    // Trả thẳng error.message ra để frontend Toast báo lỗi chính xác
+    res.status(500).json({ message: error.message });
+  }
+};
+
 export const userController = {
   addAddress,
   getProfile,
@@ -247,4 +302,5 @@ export const userController = {
   setDefaultAddress,
   syncCart,
   deleteAddress,
+  sendContactEmail,
 };
