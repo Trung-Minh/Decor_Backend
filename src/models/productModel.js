@@ -5,13 +5,13 @@ import { GET_DB } from "../config/mongodb.js";
 import { COLLECTIONS } from "../utils/constants.js";
 import { toObjectId } from "../utils/dbHelpers.js";
 
-// Custom validation cho ObjectId
+import { buildPromotionAndPricePipeline } from "./pipelines/productPipeline.js";
+
 const objectIdValidator = (value, helpers) => {
   if (!ObjectId.isValid(value)) return helpers.error("any.invalid");
   return new ObjectId(value);
 };
 
-// Định nghĩa schema bám sát LDM
 const PRODUCT_COLLECTION_SCHEMA = Joi.object({
   name: Joi.string().required().min(3).max(200),
   overview: Joi.string().allow("").default(""),
@@ -19,17 +19,14 @@ const PRODUCT_COLLECTION_SCHEMA = Joi.object({
   price: Joi.number().required().min(0),
   stock_quantity: Joi.number().integer().min(0).required(),
   weight: Joi.number().min(0).required(),
-
   category: Joi.object({
     _id: Joi.string().custom(objectIdValidator).required(),
     name: Joi.string().required(),
   }).required(),
-
   brand: Joi.object({
     _id: Joi.string().custom(objectIdValidator).allow(null, ""),
     name: Joi.string().allow(null, ""),
   }).optional(),
-
   images: Joi.array()
     .items(
       Joi.object({
@@ -40,7 +37,6 @@ const PRODUCT_COLLECTION_SCHEMA = Joi.object({
       }),
     )
     .default([]),
-
   colors: Joi.array()
     .items(
       Joi.object({
@@ -49,19 +45,12 @@ const PRODUCT_COLLECTION_SCHEMA = Joi.object({
       }),
     )
     .default([]),
-
   sizes: Joi.array()
-    .items(
-      Joi.object({
-        name: Joi.string().required(),
-      }),
-    )
+    .items(Joi.object({ name: Joi.string().required() }))
     .default([]),
-
   promotion_ids: Joi.array()
     .items(Joi.string().custom(objectIdValidator))
     .default([]),
-
   created_at: Joi.date().default(() => new Date()),
   updated_at: Joi.date().default(() => new Date()),
   is_deleted: Joi.boolean().default(false),
@@ -78,7 +67,6 @@ const validateBeforeCreate = async (data) => {
 const createNew = async (data) => {
   try {
     const validData = await validateBeforeCreate(data);
-    // Transform ObjectIds
     validData.category._id = toObjectId(validData.category._id);
     if (validData.brand?._id)
       validData.brand._id = toObjectId(validData.brand._id);
@@ -87,11 +75,7 @@ const createNew = async (data) => {
         toObjectId(id),
       );
     }
-
-    const result = await GET_DB()
-      .collection(COLLECTIONS.PRODUCTS)
-      .insertOne(validData);
-    return result;
+    return await GET_DB().collection(COLLECTIONS.PRODUCTS).insertOne(validData);
   } catch (error) {
     throw new Error(error);
   }
@@ -100,15 +84,11 @@ const createNew = async (data) => {
 const getAllProducts = async (filters = {}) => {
   try {
     const matchStage = {};
-    const now = new Date();
-
     if (filters.status === "deleted") {
       matchStage.is_deleted = true;
-    } else if (filters.status === "all") {
-    } else {
+    } else if (filters.status !== "all") {
       matchStage.is_deleted = false;
     }
-
     if (filters.category_id)
       matchStage["category._id"] = toObjectId(filters.category_id);
     if (filters.search)
@@ -117,199 +97,8 @@ const getAllProducts = async (filters = {}) => {
 
     const pipeline = [
       { $match: matchStage },
-      // 🛠️ LỚP BẢO VỆ 1: Ép kiểu price sang Number trong DB trước khi tính toán
-      {
-        $addFields: {
-          price: { $toDouble: { $ifNull: ["$price", 0] } },
-        },
-      },
-      {
-        $lookup: {
-          from: COLLECTIONS.REVIEWS,
-          localField: "_id",
-          foreignField: "product_id",
-          as: "product_reviews",
-        },
-      },
-      {
-        $lookup: {
-          from: COLLECTIONS.PROMOTIONS,
-          localField: "promotion_ids",
-          foreignField: "_id",
-          as: "promotions_data",
-        },
-      },
-      {
-        $addFields: {
-          valid_promotions: {
-            $map: {
-              input: {
-                $filter: {
-                  input: "$promotions_data",
-                  as: "promo",
-                  cond: {
-                    $and: [
-                      { $eq: ["$$promo.is_deleted", false] },
-                      { $lte: ["$$promo.start_date", now] },
-                      { $gte: ["$$promo.end_date", now] },
-                      {
-                        $or: [
-                          {
-                            $eq: [
-                              {
-                                $ifNull: [
-                                  "$$promo.applicable_category_id",
-                                  null,
-                                ],
-                              },
-                              null,
-                            ],
-                          },
-                          {
-                            $eq: [
-                              "$$promo.applicable_category_id",
-                              "$category._id",
-                            ],
-                          },
-                        ],
-                      },
-                    ],
-                  },
-                },
-              },
-              as: "p",
-              in: {
-                promo: "$$p",
-                discount_amount: {
-                  $cond: {
-                    if: { $eq: ["$$p.discount_type", "percent"] },
-                    then: {
-                      $multiply: [
-                        "$price",
-                        { $divide: ["$$p.discount_value", 100] },
-                      ],
-                    },
-                    else: "$$p.discount_value",
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
-      {
-        $addFields: {
-          reviewCount: { $size: "$product_reviews" },
-          rating: {
-            $cond: {
-              if: { $gt: [{ $size: "$product_reviews" }, 0] },
-              then: { $avg: "$product_reviews.rating" },
-              else: 5,
-            },
-          },
-          sorted_promos: {
-            $sortArray: {
-              input: "$valid_promotions",
-              sortBy: { discount_amount: -1 },
-            },
-          },
-        },
-      },
-      {
-        $addFields: {
-          best_promo_item: { $arrayElemAt: ["$sorted_promos", 0] },
-        },
-      },
-      {
-        $addFields: {
-          active_promo: "$best_promo_item.promo",
-        },
-      },
-      {
-        $addFields: {
-          originalPrice: "$price",
-          price: {
-            $cond: {
-              if: { $not: ["$active_promo"] },
-              then: "$price",
-              else: {
-                $max: [
-                  { $multiply: ["$price", 0.1] },
-                  {
-                    $cond: {
-                      if: { $eq: ["$active_promo.discount_type", "percent"] },
-                      then: {
-                        $subtract: [
-                          "$price",
-                          {
-                            $divide: [
-                              {
-                                $multiply: [
-                                  "$price",
-                                  {
-                                    $min: [90, "$active_promo.discount_value"],
-                                  },
-                                ],
-                              },
-                              100,
-                            ],
-                          },
-                        ],
-                      },
-                      else: {
-                        $subtract: ["$price", "$active_promo.discount_value"],
-                      },
-                    },
-                  },
-                ],
-              },
-            },
-          },
-          discountRate: {
-            $cond: {
-              if: { $not: ["$active_promo"] },
-              then: 0,
-              else: {
-                $min: [
-                  90,
-                  {
-                    $cond: {
-                      if: { $eq: ["$active_promo.discount_type", "percent"] },
-                      then: "$active_promo.discount_value",
-                      else: {
-                        $round: [
-                          {
-                            $multiply: [
-                              {
-                                $divide: [
-                                  "$active_promo.discount_value",
-                                  "$price",
-                                ],
-                              },
-                              100,
-                            ],
-                          },
-                          0,
-                        ],
-                      },
-                    },
-                  },
-                ],
-              },
-            },
-          },
-        },
-      },
-      {
-        $project: {
-          product_reviews: 0,
-          promotions_data: 0,
-          valid_promotions: 0,
-          sorted_promos: 0,
-          best_promo_item: 0,
-          active_promo: 0,
-        },
-      },
+
+      ...buildPromotionAndPricePipeline(new Date()),
       { $sort: { created_at: -1 } },
     ];
 
@@ -326,214 +115,15 @@ const getAllProducts = async (filters = {}) => {
 
 const getProductById = async (id) => {
   try {
-    const now = new Date();
-
     const pipeline = [
-      {
-        $match: {
-          _id: toObjectId(id),
-          is_deleted: false,
-        },
-      },
-      {
-        $addFields: {
-          price: { $toDouble: { $ifNull: ["$price", 0] } },
-        },
-      },
-      {
-        $lookup: {
-          from: COLLECTIONS.REVIEWS,
-          localField: "_id",
-          foreignField: "product_id",
-          as: "product_reviews",
-        },
-      },
-      {
-        $lookup: {
-          from: COLLECTIONS.PROMOTIONS,
-          localField: "promotion_ids",
-          foreignField: "_id",
-          as: "promotions_data",
-        },
-      },
-      {
-        $addFields: {
-          valid_promotions: {
-            $map: {
-              input: {
-                $filter: {
-                  input: "$promotions_data",
-                  as: "promo",
-                  cond: {
-                    $and: [
-                      { $eq: ["$$promo.is_deleted", false] },
-                      { $lte: ["$$promo.start_date", now] },
-                      { $gte: ["$$promo.end_date", now] },
-                      {
-                        $or: [
-                          {
-                            $eq: [
-                              {
-                                $ifNull: [
-                                  "$$promo.applicable_category_id",
-                                  null,
-                                ],
-                              },
-                              null,
-                            ],
-                          },
-                          {
-                            $eq: [
-                              "$$promo.applicable_category_id",
-                              "$category._id",
-                            ],
-                          },
-                        ],
-                      },
-                    ],
-                  },
-                },
-              },
-              as: "p",
-              in: {
-                promo: "$$p",
-                discount_amount: {
-                  $cond: {
-                    if: { $eq: ["$$p.discount_type", "percent"] },
-                    then: {
-                      $multiply: [
-                        "$price",
-                        { $divide: ["$$p.discount_value", 100] },
-                      ],
-                    },
-                    else: "$$p.discount_value",
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
-      {
-        $addFields: {
-          reviewCount: { $size: "$product_reviews" },
-          rating: {
-            $cond: {
-              if: { $gt: [{ $size: "$product_reviews" }, 0] },
-              then: { $avg: "$product_reviews.rating" },
-              else: 5,
-            },
-          },
-          sorted_promos: {
-            $sortArray: {
-              input: "$valid_promotions",
-              sortBy: { discount_amount: -1 },
-            },
-          },
-        },
-      },
-      {
-        $addFields: {
-          best_promo_item: { $arrayElemAt: ["$sorted_promos", 0] },
-        },
-      },
-      {
-        $addFields: {
-          active_promo: "$best_promo_item.promo",
-        },
-      },
-      {
-        $addFields: {
-          originalPrice: "$price",
-          price: {
-            $cond: {
-              if: { $not: ["$active_promo"] },
-              then: "$price",
-              else: {
-                $max: [
-                  { $multiply: ["$price", 0.1] },
-                  {
-                    $cond: {
-                      if: { $eq: ["$active_promo.discount_type", "percent"] },
-                      then: {
-                        $subtract: [
-                          "$price",
-                          {
-                            $divide: [
-                              {
-                                $multiply: [
-                                  "$price",
-                                  {
-                                    $min: [90, "$active_promo.discount_value"],
-                                  },
-                                ],
-                              },
-                              100,
-                            ],
-                          },
-                        ],
-                      },
-                      else: {
-                        $subtract: ["$price", "$active_promo.discount_value"],
-                      },
-                    },
-                  },
-                ],
-              },
-            },
-          },
-          discountRate: {
-            $cond: {
-              if: { $not: ["$active_promo"] },
-              then: 0,
-              else: {
-                $min: [
-                  90,
-                  {
-                    $cond: {
-                      if: { $eq: ["$active_promo.discount_type", "percent"] },
-                      then: "$active_promo.discount_value",
-                      else: {
-                        $round: [
-                          {
-                            $multiply: [
-                              {
-                                $divide: [
-                                  "$active_promo.discount_value",
-                                  "$price",
-                                ],
-                              },
-                              100,
-                            ],
-                          },
-                          0,
-                        ],
-                      },
-                    },
-                  },
-                ],
-              },
-            },
-          },
-        },
-      },
-      {
-        $project: {
-          product_reviews: 0,
-          promotions_data: 0,
-          valid_promotions: 0,
-          sorted_promos: 0,
-          best_promo_item: 0,
-          active_promo: 0,
-        },
-      },
-    ];
+      { $match: { _id: toObjectId(id), is_deleted: false } },
 
+      ...buildPromotionAndPricePipeline(new Date()),
+    ];
     const result = await GET_DB()
       .collection(COLLECTIONS.PRODUCTS)
       .aggregate(pipeline)
       .toArray();
-
     return result[0] || null;
   } catch (error) {
     throw new Error(error);
@@ -542,31 +132,21 @@ const getProductById = async (id) => {
 
 const updateProduct = async (id, updateData) => {
   try {
-    if (updateData.category?._id) {
+    if (updateData.category?._id)
       updateData.category._id = toObjectId(updateData.category._id);
-    }
-    if (updateData.brand?._id) {
+    if (updateData.brand?._id)
       updateData.brand._id = toObjectId(updateData.brand._id);
-    }
     if (updateData.promotion_ids?.length) {
-      updateData.promotion_ids = updateData.promotion_ids.map((promoId) =>
-        toObjectId(promoId),
+      updateData.promotion_ids = updateData.promotion_ids.map((id) =>
+        toObjectId(id),
       );
     }
-
-    const updateDoc = {
-      $set: {
-        ...updateData,
-        updated_at: new Date(),
-      },
-    };
-
-    const result = await GET_DB()
+    const updateDoc = { $set: { ...updateData, updated_at: new Date() } };
+    return await GET_DB()
       .collection(COLLECTIONS.PRODUCTS)
       .findOneAndUpdate({ _id: toObjectId(id), is_deleted: false }, updateDoc, {
         returnDocument: "after",
       });
-    return result;
   } catch (error) {
     throw new Error(error);
   }
@@ -600,18 +180,12 @@ const increaseStock = async (productId, quantity) => {
 
 const softDeleteProduct = async (id) => {
   try {
-    const result = await GET_DB()
+    return await GET_DB()
       .collection(COLLECTIONS.PRODUCTS)
       .updateOne(
         { _id: toObjectId(id), is_deleted: false },
-        {
-          $set: {
-            is_deleted: true,
-            updated_at: new Date(),
-          },
-        },
+        { $set: { is_deleted: true, updated_at: new Date() } },
       );
-    return result;
   } catch (error) {
     throw new Error(error);
   }
@@ -633,14 +207,12 @@ const restoreProduct = async (id) => {
 const saveProductVectors = async (productId, imageVectorPairs) => {
   try {
     if (!imageVectorPairs || imageVectorPairs.length === 0) return;
-
     const vectorDocs = imageVectorPairs.map((item) => ({
       product_id: toObjectId(productId),
       image_url: item.image_url,
       vector: item.vector,
       created_at: new Date(),
     }));
-
     return await GET_DB()
       .collection(COLLECTIONS.PRODUCT_VECTORS)
       .insertMany(vectorDocs);
@@ -661,7 +233,6 @@ const deleteProductVectors = async (productId) => {
 
 const searchProductsByVector = async (queryVector) => {
   try {
-    const now = new Date();
     const vectorPipeline = [
       {
         $vectorSearch: {
@@ -669,30 +240,14 @@ const searchProductsByVector = async (queryVector) => {
           path: "vector",
           queryVector: queryVector,
           numCandidates: 100,
-          limit: 50, // Lấy ra 50 ứng viên gần nhất
+          limit: 50,
         },
       },
-      {
-        $addFields: {
-          searchScore: { $meta: "vectorSearchScore" }, // MongoDB tự tính điểm giống nhau
-        },
-      },
-      {
-        $group: {
-          _id: "$product_id",
-          score: { $max: "$searchScore" },
-        },
-      },
-
-      // BỘ LỌC NGƯỠNG (THRESHOLD)
-      {
-        $match: {
-          score: { $gte: 0.8 },
-        },
-      },
-
+      { $addFields: { searchScore: { $meta: "vectorSearchScore" } } },
+      { $group: { _id: "$product_id", score: { $max: "$searchScore" } } },
+      { $match: { score: { $gte: 0.8 } } },
       { $sort: { score: -1 } },
-      { $limit: 10 }, // Sau khi lọc ngưỡng, chỉ lấy tối đa 10 cái tốt nhất
+      { $limit: 10 },
       {
         $lookup: {
           from: COLLECTIONS.PRODUCTS || "products",
@@ -709,204 +264,14 @@ const searchProductsByVector = async (queryVector) => {
         },
       },
 
-      {
-        $addFields: {
-          price: { $toDouble: { $ifNull: ["$price", 0] } },
-        },
-      },
-      {
-        $lookup: {
-          from: COLLECTIONS.REVIEWS || "reviews",
-          localField: "_id",
-          foreignField: "product_id",
-          as: "product_reviews",
-        },
-      },
-      {
-        $lookup: {
-          from: COLLECTIONS.PROMOTIONS || "promotions",
-          localField: "promotion_ids",
-          foreignField: "_id",
-          as: "promotions_data",
-        },
-      },
-      {
-        $addFields: {
-          valid_promotions: {
-            $map: {
-              input: {
-                $filter: {
-                  input: "$promotions_data",
-                  as: "promo",
-                  cond: {
-                    $and: [
-                      { $eq: ["$$promo.is_deleted", false] },
-                      { $lte: ["$$promo.start_date", now] },
-                      { $gte: ["$$promo.end_date", now] },
-                      {
-                        $or: [
-                          {
-                            $eq: [
-                              {
-                                $ifNull: [
-                                  "$$promo.applicable_category_id",
-                                  null,
-                                ],
-                              },
-                              null,
-                            ],
-                          },
-                          {
-                            $eq: [
-                              "$$promo.applicable_category_id",
-                              "$category._id",
-                            ],
-                          },
-                        ],
-                      },
-                    ],
-                  },
-                },
-              },
-              as: "p",
-              in: {
-                promo: "$$p",
-                discount_amount: {
-                  $cond: {
-                    if: { $eq: ["$$p.discount_type", "percent"] },
-                    then: {
-                      $multiply: [
-                        "$price",
-                        { $divide: ["$$p.discount_value", 100] },
-                      ],
-                    },
-                    else: "$$p.discount_value",
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
-      {
-        $addFields: {
-          reviewCount: { $size: "$product_reviews" },
-          rating: {
-            $cond: {
-              if: { $gt: [{ $size: "$product_reviews" }, 0] },
-              then: { $avg: "$product_reviews.rating" },
-              else: 5,
-            },
-          },
-          sorted_promos: {
-            $sortArray: {
-              input: "$valid_promotions",
-              sortBy: { discount_amount: -1 },
-            },
-          },
-        },
-      },
-      {
-        $addFields: {
-          best_promo_item: { $arrayElemAt: ["$sorted_promos", 0] },
-        },
-      },
-      { $addFields: { active_promo: "$best_promo_item.promo" } },
-      {
-        $addFields: {
-          originalPrice: "$price",
-          price: {
-            $cond: {
-              if: { $not: ["$active_promo"] },
-              then: "$price",
-              else: {
-                $max: [
-                  { $multiply: ["$price", 0.1] },
-                  {
-                    $cond: {
-                      if: { $eq: ["$active_promo.discount_type", "percent"] },
-                      then: {
-                        $subtract: [
-                          "$price",
-                          {
-                            $divide: [
-                              {
-                                $multiply: [
-                                  "$price",
-                                  {
-                                    $min: [90, "$active_promo.discount_value"],
-                                  },
-                                ],
-                              },
-                              100,
-                            ],
-                          },
-                        ],
-                      },
-                      else: {
-                        $subtract: ["$price", "$active_promo.discount_value"],
-                      },
-                    },
-                  },
-                ],
-              },
-            },
-          },
-          discountRate: {
-            $cond: {
-              if: { $not: ["$active_promo"] },
-              then: 0,
-              else: {
-                $min: [
-                  90,
-                  {
-                    $cond: {
-                      if: { $eq: ["$active_promo.discount_type", "percent"] },
-                      then: "$active_promo.discount_value",
-                      else: {
-                        $round: [
-                          {
-                            $multiply: [
-                              {
-                                $divide: [
-                                  "$active_promo.discount_value",
-                                  "$price",
-                                ],
-                              },
-                              100,
-                            ],
-                          },
-                          0,
-                        ],
-                      },
-                    },
-                  },
-                ],
-              },
-            },
-          },
-          image: "$images",
-        },
-      },
-      {
-        $project: {
-          product_reviews: 0,
-          promotions_data: 0,
-          valid_promotions: 0,
-          sorted_promos: 0,
-          best_promo_item: 0,
-          active_promo: 0,
-        },
-      },
+      ...buildPromotionAndPricePipeline(new Date()),
     ];
 
     const collectionName = COLLECTIONS.PRODUCT_VECTORS || "product_vectors";
-    const searchResults = await GET_DB()
+    return await GET_DB()
       .collection(collectionName)
       .aggregate(vectorPipeline)
       .toArray();
-
-    return searchResults;
   } catch (error) {
     throw new Error(error);
   }

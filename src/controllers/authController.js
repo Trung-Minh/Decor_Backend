@@ -110,7 +110,6 @@ const generateTokens = (user) => {
 const googleCallback = async (req, res) => {
   const user = req.user;
 
-  // 🛠️ GIẢI PHÁP LOCAL/DEPLOY: Luôn lấy từ env, nếu quên cấu hình thì tự động fallback về localhost
   const clientURL = process.env.CLIENT_URL || "http://localhost:5173";
 
   if (user.status === "banned") {
@@ -145,7 +144,6 @@ const refreshToken = async (req, res) => {
     // Giải mã Refresh Token
     const decoded = jwt.verify(refreshToken, process.env.JWT_SECRET);
 
-    // 🛠️ FIX BUG SẬP SERVER: Phải tìm user trong Database trước rồi mới kiểm tra status
     const user = await userModel.findById(decoded._id);
 
     if (!user || user.refresh_token !== refreshToken) {
@@ -171,61 +169,6 @@ const refreshToken = async (req, res) => {
     res.status(403).json({ message: "Refresh Token đã hết hạn!" });
   }
 };
-
-// const forgotPassword = async (req, res) => {
-//   try {
-//     const { email } = req.body;
-
-//     const user = await userModel.findByEmail(email);
-//     if (!user) {
-//       return res
-//         .status(404)
-//         .json({ message: "Không tìm thấy tài khoản với Email này!" });
-//     }
-
-//     if (!user.password_hash) {
-//       return res.status(400).json({
-//         message: "Tài khoản này đăng nhập bằng Google, không thể đổi mật khẩu!",
-//       });
-//     }
-
-//     // Tạo token sống trong 15 phút
-//     const resetToken = jwt.sign(
-//       { _id: user._id, email: user.email },
-//       process.env.JWT_SECRET,
-//       { expiresIn: "15m" },
-//     );
-
-//     // Cấu hình Nodemailer gửi mail
-//     const transporter = nodemailer.createTransport({
-//       service: "gmail",
-//       auth: {
-//         user: process.env.EMAIL_USER,
-//         pass: process.env.EMAIL_PASS,
-//       },
-//     });
-
-//     const clientURL = process.env.CLIENT_URL || "http://localhost:5173";
-//     const resetLink = `${clientURL}/reset-password?token=${resetToken}`;
-
-//     await transporter.sendMail({
-//       from: `"KaThoDe Decor" <${process.env.EMAIL_USER}>`,
-//       to: email,
-//       subject: "Khôi phục mật khẩu tài khoản KaThoDe",
-//       html: `
-//         <h3>Xin chào ${user.fullname},</h3>
-//         <p>Chúng tôi nhận được yêu cầu khôi phục mật khẩu cho tài khoản của bạn.</p>
-//         <p>Vui lòng click vào nút bên dưới để đặt lại mật khẩu (Liên kết này chỉ có hiệu lực trong 15 phút):</p>
-//         <a href="${resetLink}" style="display:inline-block; padding:10px 20px; color:#fff; background-color:#f97316; text-decoration:none; border-radius:5px;">Đặt lại mật khẩu</a>
-//         <p>Nếu bạn không yêu cầu, vui lòng bỏ qua email này.</p>
-//       `,
-//     });
-
-//     res.status(200).json({ message: "Đã gửi email khôi phục thành công!" });
-//   } catch (error) {
-//     res.status(500).json({ message: error.message });
-//   }
-// };
 
 const forgotPassword = async (req, res) => {
   try {

@@ -1,9 +1,9 @@
 // server/src/controllers/userController.js
+import axios from "axios";
+
 import { userModel } from "../models/userModel.js";
 import { orderModel } from "../models/orderModel.js";
 import { cloudinaryService } from "../services/cloudinaryService.js";
-
-import nodemailer from "nodemailer";
 
 const getProfile = async (req, res) => {
   try {
@@ -257,36 +257,57 @@ const sendContactEmail = async (req, res) => {
         .json({ message: "Vui lòng cung cấp đầy đủ thông tin!" });
     }
 
-    // Cấu hình Nodemailer gửi mail (Giống hệt forgotPassword)
-    const transporter = nodemailer.createTransport({
-      service: "gmail",
-      auth: {
-        user: process.env.EMAIL_USER,
-        pass: process.env.EMAIL_PASS,
+    await axios.post(
+      "https://api.brevo.com/v3/smtp/email",
+      {
+        sender: {
+          name: "KaThoDe Decor",
+          email: process.env.EMAIL_USER,
+        },
+        to: [
+          {
+            email: process.env.EMAIL_USER,
+            name: "Ban Quản Trị KaThoDe",
+          },
+        ],
+        replyTo: {
+          email: email,
+          name: name,
+        },
+        subject: `[KaThoDe] Yêu cầu hỗ trợ từ khách hàng: ${name}`,
+        htmlContent: `
+          <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #333;">
+            <h3 style="color: #f97316;">Xin chào, bạn có một yêu cầu hỗ trợ mới từ Website!</h3>
+            <p><strong>Khách hàng:</strong> ${name}</p>
+            <p><strong>Số điện thoại:</strong> ${phone}</p>
+            <p><strong>Email:</strong> ${email}</p>
+            <p><strong>Nội dung chi tiết:</strong></p>
+            <div style="background-color: #f5f5f5; padding: 15px; border-left: 4px solid #f97316; border-radius: 5px; margin-top: 10px;">
+              ${message.replace(/\n/g, "<br>")}
+            </div>
+          </div>
+        `,
       },
-    });
-
-    await transporter.sendMail({
-      from: `"KaThoDe Decor" <${process.env.EMAIL_USER}>`,
-      to: `${process.env.EMAIL_USER}`,
-      replyTo: email,
-      subject: `[KaThoDe] Yêu cầu hỗ trợ từ khách hàng: ${name}`,
-      html: `
-        <h3>Xin chào, bạn có một yêu cầu hỗ trợ mới từ Website</h3>
-        <p><strong>Khách hàng:</strong> ${name}</p>
-        <p><strong>Số điện thoại:</strong> ${phone}</p>
-        <p><strong>Email:</strong> ${email}</p>
-        <p><strong>Nội dung chi tiết:</strong></p>
-        <div style="background-color: #f5f5f5; padding: 15px; border-left: 4px solid #f97316; border-radius: 5px;">
-          ${message.replace(/\n/g, "<br>")}
-        </div>
-      `,
-    });
+      {
+        headers: {
+          "api-key": process.env.BREVO_API_KEY,
+          "Content-Type": "application/json",
+          accept: "application/json",
+        },
+      },
+    );
 
     res.status(200).json({ message: "Đã gửi tin nhắn liên hệ thành công!" });
   } catch (error) {
-    // Trả thẳng error.message ra để frontend Toast báo lỗi chính xác
-    res.status(500).json({ message: error.message });
+    console.error(
+      "Lỗi gửi mail liên hệ qua Brevo:",
+      error.response?.data || error.message,
+    );
+    res.status(500).json({
+      message:
+        error.response?.data?.message ||
+        "Có lỗi xảy ra khi gửi tin nhắn, vui lòng thử lại sau!",
+    });
   }
 };
 
