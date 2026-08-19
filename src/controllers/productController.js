@@ -4,10 +4,17 @@ import axios from "axios";
 import { productModel } from "../models/productModel.js";
 import { cloudinaryService } from "../services/cloudinaryService.js";
 
-// Helper gọi sang AI Service để lấy Vector
-const generateVectorsForImages = async (formattedImages) => {
+const generateVectorsForImages = async (
+  formattedImages,
+  existingVectors = [],
+) => {
   const imageVectorPairs = [];
   const aiBaseUrl = process.env.AI_URL || "http://localhost:8000/api/ai";
+
+  const existingVectorMap = {};
+  for (const item of existingVectors) {
+    existingVectorMap[item.image_url] = item.vector;
+  }
 
   const imagesToExtract = formattedImages.filter(
     (img) => img.is_extract_vector !== false,
@@ -15,6 +22,14 @@ const generateVectorsForImages = async (formattedImages) => {
 
   for (const img of imagesToExtract) {
     try {
+      if (existingVectorMap[img.image_url]) {
+        imageVectorPairs.push({
+          image_url: img.image_url,
+          vector: existingVectorMap[img.image_url],
+        });
+        continue;
+      }
+
       const aiRes = await axios.post(`${aiBaseUrl}/extract-vector`, {
         image_url: img.image_url,
       });
@@ -24,11 +39,16 @@ const generateVectorsForImages = async (formattedImages) => {
           image_url: img.image_url,
           vector: aiRes.data.vector,
         });
+      } else {
+        throw new Error("Phản hồi từ AI Server không hợp lệ!");
       }
     } catch (err) {
       console.error(
         `Lỗi trích xuất vector cho ảnh ${img.image_url}:`,
         err.message,
+      );
+      throw new Error(
+        `Không thể trích xuất đặc trưng ảnh mới. Lỗi AI Server: ${err.message}`,
       );
     }
   }
@@ -36,7 +56,6 @@ const generateVectorsForImages = async (formattedImages) => {
   return imageVectorPairs;
 };
 
-// Helper xử lý upload ảnh dựa trên metadata 'images_info'
 const processAndUploadImages = async (files, reqBody) => {
   const finalImages = [];
   const imagesInfoStr = reqBody.images_info;
@@ -53,11 +72,9 @@ const processAndUploadImages = async (files, reqBody) => {
       let uploadedUrl = "";
 
       if (item.is_file && files && files[item.file_index]) {
-        // Tải file thực tế từ máy
         const file = files[item.file_index];
         uploadedUrl = await cloudinaryService.uploadFromBuffer(file.buffer);
       } else if (item.image_url) {
-        // Ảnh từ URL
         if (item.image_url.includes("cloudinary.com")) {
           uploadedUrl = item.image_url;
         } else {
@@ -147,6 +164,8 @@ const createProduct = async (req, res) => {
         .json({ message: "Vui lòng cung cấp ít nhất 1 hình ảnh sản phẩm!" });
     }
 
+    const imageVectorPairs = await generateVectorsForImages(formattedImages);
+
     productData.images = formattedImages;
     delete productData.image_urls;
     delete productData.images_info;
@@ -154,7 +173,6 @@ const createProduct = async (req, res) => {
     const result = await productModel.createNew(productData);
     const newProductId = result.insertedId;
 
-    const imageVectorPairs = await generateVectorsForImages(formattedImages);
     await productModel.saveProductVectors(newProductId, imageVectorPairs);
 
     res.status(201).json({
@@ -221,9 +239,19 @@ const updateProductDetails = async (req, res) => {
       updateData.promotion_ids = JSON.parse(updateData.promotion_ids);
 
     let imagesChanged = false;
+    let imageVectorPairs = [];
+
     if (req.files?.length > 0 || updateData.images_info) {
       const formattedImages = await processAndUploadImages(req.files, req.body);
+
       if (formattedImages.length > 0) {
+        const existingVectors = await productModel.getProductVectors(productId);
+
+        imageVectorPairs = await generateVectorsForImages(
+          formattedImages,
+          existingVectors,
+        );
+
         updateData.images = formattedImages;
         imagesChanged = true;
       }
@@ -245,9 +273,6 @@ const updateProductDetails = async (req, res) => {
 
     if (imagesChanged) {
       await productModel.deleteProductVectors(productId);
-      const imageVectorPairs = await generateVectorsForImages(
-        updateData.images,
-      );
       await productModel.saveProductVectors(productId, imageVectorPairs);
     }
 
@@ -256,6 +281,7 @@ const updateProductDetails = async (req, res) => {
       product: updatedProduct,
     });
   } catch (error) {
+    console.error("Lỗi khi cập nhật sản phẩm:", error.message);
     res.status(500).json({ message: error.message });
   }
 };
@@ -295,14 +321,12 @@ const restoreProduct = async (req, res) => {
 
 const searchByImage = async (req, res) => {
   try {
-    if (!req.file) {
+    if (!req.file)
       return res
         .status(400)
         .json({ message: "Vui lòng tải lên một hình ảnh!" });
-    }
 
     const aiBaseUrl = process.env.AI_URL || "http://localhost:8000/api/ai";
-
     const FormData = (await import("form-data")).default;
     const form = new FormData();
     form.append("file", req.file.buffer, req.file.originalname);
@@ -316,7 +340,6 @@ const searchByImage = async (req, res) => {
     }
 
     const queryVector = aiRes.data.vector;
-
     const products = await productModel.searchProductsByVector(queryVector);
 
     res.status(200).json(products);

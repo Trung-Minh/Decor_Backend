@@ -277,6 +277,17 @@ const searchProductsByVector = async (queryVector) => {
   }
 };
 
+const getProductVectors = async (productId) => {
+  try {
+    return await GET_DB()
+      .collection(COLLECTIONS.PRODUCT_VECTORS || "product_vectors")
+      .find({ product_id: toObjectId(productId) })
+      .toArray();
+  } catch (error) {
+    throw new Error(error);
+  }
+};
+
 export const productModel = {
   createNew,
   getAllProducts,
@@ -289,4 +300,5 @@ export const productModel = {
   saveProductVectors,
   deleteProductVectors,
   searchProductsByVector,
+  getProductVectors,
 };
